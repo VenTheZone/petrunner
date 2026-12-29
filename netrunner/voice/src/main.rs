@@ -1,9 +1,12 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use data_encoding::BASE64;
 use nr_voice::{Ear, Error, Speech, Voice, mouth_track};
 use serde_json::{Map, Value, json};
 use std::fs::File;
 use std::io::{BufRead, Read, Write};
-use std::os::fd::{AsFd, AsRawFd};
+#[cfg(unix)]
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,9 +52,27 @@ fn options() -> Option<Options> {
 }
 
 fn point(from: i32, to: i32) -> std::io::Result<()> {
-    if unsafe { libc::dup2(to, from) } < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    if unsafe { libc::dup2(to, from) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+        unsafe { SetStdHandle(if from == 1 { STD_OUTPUT_HANDLE } else { STD_ERROR_HANDLE }, libc::get_osfhandle(from) as _) };
+    }
+    Ok(())
 }
 
+fn nowhere() -> std::io::Result<i32> {
+    #[cfg(unix)]
+    let name = c"/dev/null";
+    #[cfg(windows)]
+    let name = c"NUL";
+    let fd = unsafe { libc::open(name.as_ptr(), libc::O_WRONLY) };
+    if fd < 0 { Err(std::io::Error::last_os_error()) } else { Ok(fd) }
+}
+
+#[cfg(unix)]
 fn no_dump() -> std::io::Result<()> {
     let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } != 0 {
@@ -64,10 +85,28 @@ fn no_dump() -> std::io::Result<()> {
     Ok(())
 }
 
-fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
-    no_dump()?;
-    let mut replies = File::from(std::io::stdout().as_fd().try_clone_to_owned()?);
-    point(1, 2)?;
+#[cfg(windows)]
+fn no_dump() -> std::io::Result<()> {
+    use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode, SetUnhandledExceptionFilter};
+    unsafe extern "system" fn end(_: *const EXCEPTION_POINTERS) -> i32 {
+        1
+    }
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+        SetUnhandledExceptionFilter(Some(end));
+    }
+    #[cfg(target_env = "msvc")]
+    {
+        unsafe extern "C" {
+            fn _set_abort_behavior(flags: u32, mask: u32) -> u32;
+        }
+        unsafe { _set_abort_behavior(0, 1 | 2) };
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn end_with_parent() {
     let parent = std::os::unix::process::parent_id();
     std::thread::spawn(move || {
         while std::os::unix::process::parent_id() == parent {
@@ -75,6 +114,49 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         }
         unsafe { libc::_exit(0) }
     });
+}
+
+#[cfg(windows)]
+fn end_with_parent() {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let parent = unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut one = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+        let mut there = Process32FirstW(all, &mut one);
+        while there != 0 && one.th32ProcessID != std::process::id() {
+            there = Process32NextW(all, &mut one);
+        }
+        CloseHandle(all);
+        if there == 0 {
+            return;
+        }
+        OpenProcess(PROCESS_SYNCHRONIZE, 0, one.th32ParentProcessID)
+    };
+    if parent.is_null() {
+        return;
+    }
+    let parent = parent as usize;
+    std::thread::spawn(move || {
+        unsafe {
+            WaitForSingleObject(parent as _, INFINITE);
+            libc::_exit(0)
+        }
+    });
+}
+
+fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
+    no_dump()?;
+    #[cfg(unix)]
+    let mut replies = File::from(std::io::stdout().as_fd().try_clone_to_owned()?);
+    #[cfg(windows)]
+    let mut replies = File::from(std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned()?);
+    point(1, 2).or_else(|_| point(1, nowhere()?))?;
+    end_with_parent();
     std::panic::set_hook(Box::new(|p| {
         eprintln!("nr-voice: bug at {}", p.location().map(ToString::to_string).unwrap_or_default());
         unsafe { libc::_exit(101) }
@@ -88,9 +170,9 @@ fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
             resting.rest_unused(options.idle);
         }
     });
-    let nowhere = File::options().write(true).open("/dev/null")?;
-    point(1, nowhere.as_raw_fd())?;
-    point(2, nowhere.as_raw_fd())?;
+    let nowhere = nowhere()?;
+    point(1, nowhere)?;
+    point(2, nowhere)?;
     writeln!(replies, "{}", json!({"ready": true}))?;
 
     let replies = Arc::new(Mutex::new(replies));

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use petrunner::door::{Door, Event};
 use petrunner::words::{self, Now, Reply, Said};
 use std::fs;

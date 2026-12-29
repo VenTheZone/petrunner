@@ -63,7 +63,7 @@ pub(super) struct Listen {
     count: u64,
     stopping: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     ear: voice::Ear,
-    told: channel::Sender<Told>,
+    told: sys::Tx<Told>,
     note: Option<(&'static str, Instant)>,
     sent: Vec<Sent>,
     said: Option<(String, Instant)>,
@@ -75,14 +75,14 @@ pub(super) struct Listen {
 }
 
 impl Listen {
-    pub(super) fn new(files: voice::Files, told: channel::Sender<Told>) -> Listen {
+    pub(super) fn new(files: voice::Files, told: sys::Tx<Told>) -> Listen {
         let words = told.clone();
         let ear = voice::Ear::start(files, voice::WAIT, voice::IDLE, move |n, text| { let _ = words.send(Told::Words { n, text }); });
         Listen { talk: None, after: vec![], count: 0, stopping: None, ear, told, note: None, sent: vec![], said: None, nod: None, kept: None, mics: vec![], ask: false, told_level: Instant::now() }
     }
     pub(super) fn keeps(&self) -> bool { self.kept.is_some() }
     pub(super) fn busy(&self) -> bool { self.talk.is_some() }
-    pub(super) fn teller(&self) -> channel::Sender<Told> { self.told.clone() }
+    pub(super) fn teller(&self) -> sys::Tx<Told> { self.told.clone() }
 }
 
 impl Win {
@@ -198,7 +198,7 @@ impl Win {
     }
     pub(super) fn listening(&mut self) {
         if self.listen.talk.is_none() { return; }
-        if self.settings.hidden || !self.settings.listen || self.screens.is_empty() {
+        if self.settings.hidden || !self.settings.listen || !self.sign_can_be_seen() {
             if let Some((_, Phase::Theirs(_))) = self.listen.talk.take() { self.listen.note = None; self.stop_theirs(); }
             self.dirty = true;
             return;
@@ -323,7 +323,7 @@ impl Win {
     }
     pub(super) fn copy(&mut self) {
         let Some((text, _)) = self.listen.kept.clone() else { return };
-        if !self.clip.set(&self.qh, &self.seats, text) { return self.noted(NO_COPY); }
+        if !self.clipboard(text) { return self.noted(NO_COPY); }
         self.listen.kept = None;
         self.noted(COPIED);
     }

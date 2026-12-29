@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 mod a11y;
 use a11y::{ACTIVE, Bus, FRAME, PAGE, TOGGLE, path, App};
 use std::time::{Duration, Instant};

@@ -1,18 +1,19 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-type Setup = { program?: boolean; reads?: boolean; published?: boolean; choose?: string; info?: string; drop?: boolean; answers?: 'want' | 'exit'; taken?: boolean; slow?: Promise<void> }
+type Setup = { program?: boolean; reads?: boolean; published?: boolean; choose?: string; info?: string; drop?: boolean; answers?: 'want' | 'exit'; taken?: boolean; slow?: Promise<void>; windows?: boolean }
 
 const stage = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], setup: Setup = {}, interactive = true) => {
   const seen = { sent: [] as any[], opened: [] as (readonly string[])[], ran: [] as string[], argv: [] as string[], closed: 0, submitted: [] as any[], filled: [] as string[], commands: 0 }
   const pieces: any[] = []
   let wake = () => {}
   const clock = mock.clock(on)
-  mock.env(on, { HOME: '/home/u', PATH: '/bin', XDG_RUNTIME_DIR: '/run/u', ANTHROPIC_API_KEY: 'SECRET-key', GITHUB_TOKEN: 'SECRET-token' })
+  const root = setup.windows ? 'C:\\Users\\u\\SECRET-parent\\my-project' : '/home/u/SECRET-parent/my-project'
+  mock.env(on, { ...(setup.windows ? { OS: 'Windows_NT', SystemRoot: 'C:\\Windows' } : {}), HOME: '/home/u', PATH: '/bin', XDG_RUNTIME_DIR: '/run/u', ANTHROPIC_API_KEY: 'SECRET-key', GITHUB_TOKEN: 'SECRET-token' })
   let program = setup.program ?? true
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'a1' }))
-  on('session.root', () => ({ value: '/home/u/SECRET-parent/my-project' }))
+  on('session.root', () => ({ value: root }))
   on('session.info', () => ({ value: { state: { status: setup.info ?? 'busy' } } as any }))
   on('session.state', (_, e) => ({ status: e.status }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }) as any)
@@ -26,7 +27,7 @@ const stage = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], se
     seen.ran.push(step)
     seen.argv.push(e.argv.join(' '))
     if (step === 'find' && seen.ran.length === 1) await setup.slow
-    if (step === '0.2' && setup.answers !== undefined) {
+    if ((step === '0.2' || step === '127.0.0.1') && setup.answers !== undefined) {
       pieces.push(setup.answers === 'want' ? { stream: 'stdout', text: '{"t":"want","state":false,"text":false}\n' } : { exit: { code: 1, signal: null } })
       wake()
     }
@@ -401,4 +402,16 @@ test('two asks for a link at once start one child', async ($, on) => {
 test('a command name that is taken does not keep her from connecting', async ($, on) => {
   const s = await stage($, on, { taken: true })
   expect(s.seen.opened.length).toBe(1)
+})
+
+test('on Windows: get.ps1 and the program by full paths, and no shell', async ($, on) => {
+  const s = await stage($, on, { windows: true, program: false, published: true, choose: 'Download', answers: 'want' })
+  expect((await run($)).text).toBe('Petrunner is here.')
+  expect(s.seen.sent[0]).toEqual({ t: 'open', s: 'a1', name: 'my-project' })
+  expect(s.seen.opened[0]).toEqual(['/home/u/bin/petrunner', 'link', 'claude'])
+  const scripts = s.seen.argv.filter(a => a.includes('get.ps1'))
+  expect(scripts.map(a => a.split(' ').at(-1))).toContain('install')
+  for (const argv of scripts) expect(argv.startsWith('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -NonInteractive ')).toBe(true)
+  expect(s.seen.argv.join(' ')).not.toContain('bash')
+  expect(s.seen.argv.join(' ')).not.toContain('SECRET')
 })

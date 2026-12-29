@@ -35,7 +35,7 @@ pub struct Voice4 {
 
 impl Voice4 {
     pub fn load(folder: &Path) -> Result<Voice4, Error> {
-        let engine = Some(folder.join(ENGINE)).filter(|f| f.is_file()).ok_or_else(|| Error::Missing(folder.join(ENGINE)))?;
+        let engine = Some(folder.join(ENGINE)).filter(|f| cfg!(unix) && f.is_file()).ok_or_else(|| Error::Missing(folder.join(ENGINE)))?;
         let found = files(folder, MODEL)?;
         let moods = MOODS.iter().map(|mood| Sample::read(&folder.join(format!("{mood}.json")))).collect::<Result<_, _>>()?;
         let api = Api::load(&engine)?;

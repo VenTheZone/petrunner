@@ -1,0 +1,176 @@
+name: mac
+on:
+  push:
+    branches: [mac]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MACOSX_DEPLOYMENT_TARGET: "14.2"
+jobs:
+  zip:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: '[ "$(uname -sm)" = "Darwin arm64" ] && sw_vers'
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - name: the library that nr-voice links, checked against its pinned sum
+        run: /bin/bash netrunner/voice/get-lib.sh
+      - run: cargo build --release --locked -p petrunner -p petrunner-window
+      - working-directory: netrunner
+        run: cargo build --release --locked -p nr-voice
+      - run: /bin/bash check/mac-pack.sh target/release netrunner/target/release/nr-voice netrunner/voice/sherpa-onnx netrunner dist
+      - name: no program asks for a newer macOS than the app says
+        run: |
+          for f in dist/stage/Petrunner.app/Contents/MacOS/*; do
+            least=$(otool -l "$f" | awk '/LC_BUILD_VERSION/ {found = 1} found && $1 == "minos" {print $2; exit}')
+            echo "${f##*/}: macOS $least"
+            [ "$(printf '%s\n' "$least" 14.2 | sort -V | tail -n 1)" = 14.2 ]
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: zip
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: icon
+          path: dist/stage/Petrunner.app/Contents/Resources/petrunner.icns
+
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - run: cargo test --release --locked --no-fail-fast -p petrunner -p petrunner-window
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            netrunner/voice/sherpa-onnx
+            models
+          key: voice-mac-${{ hashFiles('netrunner/voice/get-lib.sh', 'get-voices.sh') }}
+      - name: the library and the models, each checked against its pinned sum
+        run: |
+          [ -d netrunner/voice/sherpa-onnx ] || /bin/bash netrunner/voice/get-lib.sh
+          [ -d models ] && exit 0
+          HOME="$RUNNER_TEMP/voices" /bin/bash get-voices.sh --yes
+          mv "$RUNNER_TEMP/voices/.local/share/netrunner/speech" models
+      - name: nr-voice, with one line through Light and one sentence through Parakeet
+        working-directory: netrunner
+        run: |
+          cargo test --release --locked -p nr-voice
+          NR_VOICE_MODELS="$PWD/../models" cargo test --release --locked -p nr-voice --test voice -- --ignored --nocapture the_program_hears_the_sample_of_the_ear the_program_answers_json_lines the_program_ends_when_its_parent_dies
+
+  unzipped:
+    needs: zip
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: zip
+          path: dist
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - name: unpacked, her signature and her rights have held
+        run: |
+          (cd dist && shasum -a 256 -c ./*.sha256)
+          ditto -x -k dist/*.zip "$RUNNER_TEMP/app"
+          ls -l "$RUNNER_TEMP/app" "$RUNNER_TEMP/app/Petrunner.app/Contents/MacOS"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/app/Petrunner.app"
+          codesign -dv "$RUNNER_TEMP/app/Petrunner.app"
+          spctl --assess --type execute -v "$RUNNER_TEMP/app/Petrunner.app" || echo "as expected without notarization: Gatekeeper stops a copy that a browser loaded"
+      - name: the voices by the script in the zip, and its nr-voice with the real models
+        run: |
+          HOME="$RUNNER_TEMP/voices" /bin/bash "$RUNNER_TEMP/app/get-voices.sh" --yes
+          python3 -I check/voice.py "$RUNNER_TEMP/app/Petrunner.app/Contents/MacOS/nr-voice" "$RUNNER_TEMP/voices/.local/share/netrunner/speech" "$RUNNER_TEMP/light.f32"
+      - name: a copy of the app with stand-ins for the microphone and the voice
+        run: |
+          cargo build --release --locked --target-dir target/stand-in --features stand-in-mic -p petrunner --bin petrunner --bin stand-in-voice
+          mkdir "$RUNNER_TEMP/stand-in"
+          cp -R "$RUNNER_TEMP/app/Petrunner.app" "$RUNNER_TEMP/stand-in"
+          in="$RUNNER_TEMP/stand-in/Petrunner.app"
+          cp target/stand-in/release/petrunner "$in/Contents/MacOS/petrunner"
+          cp target/stand-in/release/stand-in-voice "$in/Contents/MacOS/nr-voice"
+          codesign --force --sign - "$in/Contents/MacOS/nr-voice"
+          codesign --force --sign - "$in"
+      - name: the app from the zip, driven as a user
+        timeout-minutes: 15
+        run: |
+          PETRUNNER_APP="$RUNNER_TEMP/app/Petrunner.app" PETRUNNER_STAND_IN="$RUNNER_TEMP/stand-in/Petrunner.app" PETRUNNER_OUT="$PWD/pictures" \
+            cargo test --release --locked --test screen_mac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pictures-unzipped
+          path: pictures
+          if-no-files-found: ignore
+
+  scripts:
+    needs: zip
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: zip
+          path: dist
+      - name: get.sh and get-voices.sh against a server on this machine, in the bash and with the tools of macOS
+        run: |
+          /bin/bash --version | head -n 1
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          /bin/bash plugins/claude/get.test.sh
+          /bin/bash get-voices.test.sh
+      - name: get.sh installs the zip that was just built
+        run: |
+          zip=$(basename dist/*.zip)
+          python3 -I -m http.server 8765 --bind 127.0.0.1 --directory "$PWD/dist" &
+          server=$!
+          trap 'kill $server' EXIT
+          sum=$(cut -d' ' -f1 "dist/$zip.sha256")
+          sed -e "s|^mac_url=.*|mac_url=http://127.0.0.1:8765/$zip|" -e "s|^mac_sha256=.*|mac_sha256=$sum|" plugins/claude/get.sh >"$RUNNER_TEMP/get.sh"
+          sleep 2
+          export HOME="$RUNNER_TEMP/installed"
+          /bin/bash "$RUNNER_TEMP/get.sh" info
+          /bin/bash "$RUNNER_TEMP/get.sh" install
+          her=$(/bin/bash "$RUNNER_TEMP/get.sh" find)
+          "$her" about
+          codesign --verify --deep --strict "$(dirname "$(dirname "$(dirname "$her")")")"
+          echo "installed and started: $her"
+
+  plugins:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: npm install -g bun@1.3.13
+      - working-directory: plugins/opencode
+        run: bun test --timeout 60000 ./petrunner.test.ts
+      - working-directory: plugins/pi
+        if: always()
+        run: bun test --timeout 60000 ./petrunner.test.ts
+      - name: the Claude Code mod in Claude Code's own test kit, which needs no login
+        if: always()
+        run: |
+          if npm install -g @anthropic-ai/claude-code@2.1.358 && claude --version; then
+            claude plugin test plugins/claude
+          else
+            echo "NOT TRIED: claude plugin test (Claude Code did not install)"
+          fi
+      - run: |
+          echo "NOT TRIED: a session of Claude Code, OpenCode or Pi with a model on a Mac"

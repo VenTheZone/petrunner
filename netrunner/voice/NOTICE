@@ -74,6 +74,7 @@ Rust crates, and Rust's own standard library (MIT or Apache-2.0, https://github.
   sherpa-onnx and sherpa-onnx-sys 2.0.4 (k2-fsa, Apache-2.0); tinyvec 1.13.3 (Lokathor, Zlib, Apache-2.0 or MIT);
   typenum 1.20.1 (Paho Lurie-Gregg and others, MIT or Apache-2.0); unicode-normalization 0.1.26 (the unicode-rs
   authors, MIT or Apache-2.0, with Unicode-3.0 tables); zmij 1.0.23 (David Tolnay, MIT).
+  On Windows also windows-sys 0.61.2 and windows-link 0.2.1 (Microsoft, MIT or Apache-2.0).
   Each is at https://crates.io/crates/<name>.
 
 In the engine of Voice 4, libnr-voice4.so (its own licences lie beside it: LICENSE-qwentts.cpp, LICENSE-ggml)

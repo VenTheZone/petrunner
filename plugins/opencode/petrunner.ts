@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process"
 import { accessSync, constants, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 
-const VERSION = "0.1.0"
-const ENV = /^(HOME|PATH|LANG|LANGUAGE|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|LD_LIBRARY_PATH|FONTCONFIG_FILE|FONTCONFIG_PATH|(LC|XDG|VK|WGPU|PULSE|PIPEWIRE|ALSA)_.*)$/
+const VERSION = "0.2.0"
+const WIN = process.platform === "win32"
+const MAC = process.platform === "darwin"
+const ENV = WIN
+  ? /^(SYSTEMROOT|SYSTEMDRIVE|WINDIR|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|TMP|PATH|LANG|LANGUAGE|(LC|VK|WGPU)_.*)$/i
+  : /^(HOME|PATH|LANG|LANGUAGE|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|LD_LIBRARY_PATH|FONTCONFIG_FILE|FONTCONFIG_PATH|(LC|XDG|VK|WGPU|PULSE|PIPEWIRE|ALSA)_.*)$/
 const KINDS: any = { read: "read", glob: "read", grep: "read", webfetch: "read", websearch: "read", skill: "read", edit: "write", write: "write", patch: "write" }
 const BUSY = ["think", "read", "write", "run", "wait"]
 const IDLE = 10 * 60_000
@@ -15,12 +19,19 @@ const TYPES = [
   "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled",
 ]
 
-const installed = () => {
+const folder = () => {
+  if (WIN) {
+    const local = process.env.LOCALAPPDATA
+    return local && isAbsolute(local) ? join(local, "petrunner") : undefined
+  }
   const data = process.env.XDG_DATA_HOME
-  const base = join(data?.startsWith("/") ? data : join(process.env.HOME || homedir(), ".local/share"), "petrunner")
-  return ["local", VERSION].map((at) => join(base, at, "petrunner")).find((program) => {
+  return join(data?.startsWith("/") ? data : join(process.env.HOME || homedir(), ".local/share"), "petrunner")
+}
+const installed = () => {
+  const base = folder()
+  return base ? ["local", VERSION].map((at) => join(base, at, MAC && at === VERSION ? "Petrunner.app/Contents/MacOS" : "", WIN ? "petrunner.exe" : "petrunner")).find((program) => {
     try { accessSync(program, constants.X_OK); return statSync(program).isFile() } catch { return false }
-  })
+  }) : undefined
 }
 
 export default {
@@ -49,7 +60,7 @@ export default {
       if (!program) return
       let next: any
       try {
-        next = spawn(program, ["link", "opencode"], { cwd: "/", stdio: ["pipe", "pipe", "ignore"], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => ENV.test(k))) })
+        next = spawn(program, ["link", "opencode"], { cwd: "/", windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: Object.fromEntries(Object.entries(process.env).filter(([k]) => ENV.test(k))) })
       } catch { return }
       child = next
       rested = false

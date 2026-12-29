@@ -1,7 +1,7 @@
 [package]
 name = "petrunner"
 description = "A character that stands on your Wayland desktop."
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -15,20 +15,59 @@ default-members = ["."]
 cosmic-text = "=0.19.0"
 cpal = "=0.18.2"
 data-encoding = "=2.11.1"
-futures = { version = "=0.3.34", default-features = false, features = ["executor"] }
 nr-her = { path = "netrunner/her" }
 nr-rules = { path = "netrunner/rules" }
 image-webp = "=0.2.5"
-libc = "=0.2.192"
-pulseaudio = "=0.3.2"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures = { version = "=0.3.34", default-features = false, features = ["executor"] }
+pulseaudio = "=0.3.2"
 smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["calloop"] }
 wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 zbus = "=5.19.0"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["dx12"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+dispatch2 = "=0.3.1"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "NSAccessibility"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSArray", "NSDate", "NSEnumerator", "NSGeometry", "NSObjCRuntime", "NSObject", "NSRunLoop", "NSString", "NSUserDefaults"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["metal"] }
+
+[build-dependencies]
+embed-resource = "=3.0.12"
+
+[features]
+stand-in-mic = []
+
+[[bin]]
+name = "stand-in-voice"
+path = "tests/stand_in/voice.rs"
+required-features = ["stand-in-mic"]
+test = false
+
+[[test]]
+name = "screen_mac"
+harness = false
+
 [profile.release]
 strip = true
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 wayland-client = "=0.31.15"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "libc", "NSApplication", "NSRunningApplication", "NSWorkspace"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGRemoteOperation", "CGWindow"] }

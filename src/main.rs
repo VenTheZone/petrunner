@@ -1,12 +1,16 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod draw;
+#[cfg(target_os = "linux")]
+mod launcher;
 mod mic;
 mod pet;
+#[cfg_attr(not(target_os = "linux"), path = "press_none.rs")]
 mod press;
 mod voice;
 mod window;
 
-use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, art, config_folder, door, freebuff, link, words};
-use std::os::unix::process::CommandExt;
+use petrunner::art;
+use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, config_folder, door, freebuff, link, words};
 use std::process::ExitCode;
 use std::time::Duration;
 use words::{Change, Said};
@@ -55,6 +59,7 @@ const USAGE: &str = "usage: petrunner [size N] [figure puppet|chibi] [see-throug
        petrunner link HARNESS      (what a harness's plugin starts)
        petrunner freebuff on|off|status|add-hooks|remove-hooks
        petrunner mic freebuff      (press Freebuff's own microphone button once)
+       petrunner launcher          (Linux: put her into the app launcher)
 size: her height, 80 to 1000. see-through: how much of her is there, 25 to 100. volume: 0 to 100.";
 
 fn she(asked: Asked) -> Result<(), String> {
@@ -67,12 +72,27 @@ fn she(asked: Asked) -> Result<(), String> {
     if asked.quit { said.push(Said::Quit); }
     if said.is_empty() { said.push(Said::Set(Change { hidden: Some(false), ..Change::default() })); }
     let folder = door::folder();
+    #[cfg(target_os = "macos")]
+    let mut apart = (std::os::unix::process::parent_id() != 1).then(|| std::env::current_exe().ok().filter(|exe| link::bundle(exe).is_some())).flatten();
+    #[cfg(target_os = "macos")]
+    let opening = apart.is_some();
     for attempt in 0.. {
         if !asked.linked && link::tell(&said)? { return Ok(()); }
         let only_hide = asked.change == Change { hidden: Some(true), ..Change::default() };
         let only_for_her = (asked.quiet || asked.talk.is_some() || asked.copy) && asked.change == Change::default();
         if asked.quit || only_hide || only_for_her { println!("petrunner: she is not running"); return Ok(()); }
         if asked.connect.is_some() { return Err("she is not running".into()); }
+        #[cfg(target_os = "macos")]
+        if let Some(exe) = apart.take() {
+            let words: Vec<String> = std::env::args().skip(1).collect();
+            link::start_her(&exe, &words.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| format!("she could not be opened: {}", e.kind()))?;
+        }
+        #[cfg(target_os = "macos")]
+        if opening {
+            if attempt == 200 { break; }
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
         if let Some(door) = door::Door::open(&folder)? {
             let path = config_folder().map(|folder| folder.join("settings.json"));
             let mut settings = path.as_deref().map(Settings::load).unwrap_or_default();
@@ -81,18 +101,54 @@ fn she(asked: Asked) -> Result<(), String> {
             let switched = settings.voice && !before.voice;
             if !asked.linked && asked.change.hidden.is_none() { settings.hidden = false; }
             if settings != before && let Some(path) = &path && let Err(e) = settings.save(path) { eprintln!("petrunner: not saved: {}", e.kind()); }
+            #[cfg(all(windows, not(feature = "stand-in-mic")))]
+            for (name, _) in std::env::vars_os().filter(|v| !link::env().any(|kept| kept.0 == v.0)) {
+                unsafe { std::env::remove_var(name) };
+            }
             return window::run(settings, path, door, asked.linked, asked.change.monitor, switched);
         }
         if asked.linked { return Ok(()); }
         if attempt == 200 { break; }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err("another of her holds the door and does not answer".into())
+    Err(if cfg!(target_os = "macos") { "she does not answer" } else { "another of her holds the door and does not answer" }.into())
+}
+
+#[cfg(unix)]
+fn settings() -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let why = link::settings_window().map(|window| std::process::Command::new(window).exec()).unwrap_or_else(|e| e);
+    eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
+    ExitCode::FAILURE
+}
+#[cfg(windows)]
+fn settings() -> ExitCode {
+    match link::settings_window().and_then(|window| link::start_her(&window, &[])) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
     unsafe { libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }) };
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
     let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
+    #[cfg(windows)]
+    let clicked = !words.iter().any(|w| w == "--linked") && {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE};
+        let terminal = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0;
+        words.is_empty() && !terminal && unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_null()
+    };
+    #[cfg(windows)]
+    if clicked { std::panic::set_hook(Box::new(|_| tell_in_a_box("She stopped with a fault."))); }
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["help" | "--help" | "-h", ..] => { println!("{USAGE}"); return ExitCode::SUCCESS; }
         ["about"] => { println!("{ABOUT}"); return ExitCode::SUCCESS; }
@@ -107,11 +163,12 @@ fn main() -> ExitCode {
             Ok(button) => { println!("petrunner: pressed \"{button}\" in Freebuff"); ExitCode::SUCCESS }
             Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
         },
-        ["settings"] => {
-            let why = link::settings_window().map(|window| std::process::Command::new(window).exec()).unwrap_or_else(|e| e);
-            eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
-            return ExitCode::FAILURE;
-        }
+        ["settings"] => return settings(),
+        #[cfg(target_os = "linux")]
+        ["launcher"] => return match launcher::add() {
+            Ok(said) => { println!("{said}"); ExitCode::SUCCESS }
+            Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
+        },
         _ => {}
     }
     let asked = match asked(&words) {
@@ -120,8 +177,20 @@ fn main() -> ExitCode {
     };
     match she(asked) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
+        Err(why) => {
+            eprintln!("petrunner: {why}");
+            #[cfg(windows)]
+            if clicked { tell_in_a_box(&format!("She could not start: {why}")); }
+            ExitCode::FAILURE
+        }
     }
+}
+
+#[cfg(windows)]
+fn tell_in_a_box(what: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(what).as_ptr(), wide("Petrunner").as_ptr(), MB_ICONERROR | MB_SETFOREGROUND) };
 }
 
 #[cfg(test)]

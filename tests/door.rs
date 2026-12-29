@@ -1,8 +1,10 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 fn run(runtime: &Path, words: &[&str]) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_petrunner")).args(words)
         .env_clear().env("HOME", runtime).env("XDG_RUNTIME_DIR", runtime).env("XDG_CONFIG_HOME", runtime.join("config"))
@@ -11,6 +13,7 @@ fn run(runtime: &Path, words: &[&str]) -> (Option<i32>, String) {
     (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_that_is_not_yours_alone_is_refused() {
     let runtime = std::env::temp_dir().join(format!("pr-refused-{}", std::process::id()));
@@ -30,6 +33,7 @@ fn a_folder_that_is_not_yours_alone_is_refused() {
     fs::remove_dir_all(&runtime).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn where_she_cannot_start_a_link_says_so() {
     let runtime = std::env::temp_dir().join(format!("pr-nodesk-{}", std::process::id()));
@@ -45,4 +49,82 @@ fn where_she_cannot_start_a_link_says_so() {
     }
     assert!(!runtime.join("petrunner/door").exists(), "she left no door behind");
     fs::remove_dir_all(&runtime).unwrap();
+}
+
+#[cfg(windows)]
+fn program(local: &Path, words: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_petrunner"));
+    command.args(words).env_clear().env("LOCALAPPDATA", local).env("APPDATA", local.join("config")).env("USERPROFILE", local)
+        .envs(std::env::var_os("SystemRoot").map(|v| ("SystemRoot", v))).stdin(Stdio::null());
+    command
+}
+
+#[cfg(windows)]
+fn run(local: &Path, words: &[&str]) -> (Option<i32>, String) {
+    let out = program(local, words).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[cfg(windows)]
+fn place(name: &str) -> std::path::PathBuf {
+    let local = std::env::temp_dir().join(format!("pr-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&local);
+    fs::create_dir_all(local.join("petrunner")).unwrap();
+    local
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_is_not_yours_alone_is_refused() {
+    let local = place("refused");
+    fs::write(local.join(r"petrunner\door"), "").unwrap();
+    for words in [&["link", "pretend"][..], &[], &["quit"]] {
+        let (code, said) = run(&local, words);
+        assert!(code == Some(1) && said.contains("refused"), "{words:?}: {code:?} {said}");
+    }
+    fs::remove_dir_all(&local).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_link_starts_her_and_she_outlives_it() {
+    use std::io::Read;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let local = place("outlives");
+    let mut link = program(&local, &["link", "pretend"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut out, mut errors) = (link.stdout.take().unwrap(), link.stderr.take().unwrap());
+    drop(link.stdin.take());
+    let (told, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut said, mut why) = (String::new(), String::new());
+        out.read_to_string(&mut said).unwrap();
+        errors.read_to_string(&mut why).unwrap();
+        told.send((said, why)).unwrap();
+    });
+    let heard = ended.recv_timeout(Duration::from_secs(40));
+    if heard.is_err() {
+        run(&local, &["quit"]);
+    }
+    let (said, why) = heard.expect("her pipes are not the link's");
+    assert!(link.wait().unwrap().success() && said.starts_with(r#"{"t":"want""#), "{said} {why}");
+
+    let (code, why) = run(&local, &["size", "200"]);
+    assert_eq!(code, Some(0), "she is still there: {why}");
+    let kept = fs::read_to_string(local.join(r"config\petrunner\settings.json")).unwrap();
+    assert!(kept.contains(r#""size":200"#), "{kept}");
+    let (code, why) = run(&local, &["talk"]);
+    assert!(code == Some(1) && why.contains("microphone is off"), "{code:?} {why}");
+    for words in [&["freebuff", "on"][..], &["mic", "freebuff"]] {
+        let (code, why) = run(&local, words);
+        assert!(code == Some(1) && why.contains("on Windows"), "{words:?}: {why}");
+    }
+    assert_eq!(run(&local, &["quit"]).0, Some(0));
+    assert!(!local.join(r"petrunner\door\door").exists(), "she left no door behind");
+    let out = program(&local, &["size", "300"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut tries = 0;
+    while !local.join(r"petrunner\door\door").exists() && tries < 200 { std::thread::sleep(Duration::from_millis(50)); tries += 1; }
+    assert_eq!(run(&local, &["quit"]).0, Some(0));
+    assert!(out.wait_with_output().unwrap().status.success());
+    fs::remove_dir_all(&local).unwrap();
 }

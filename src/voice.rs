@@ -16,6 +16,10 @@ const REPLY: u64 = 16 << 20;
 const STEP: Duration = Duration::from_millis(10);
 const EARS: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
 const LIGHT: &str = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
+#[cfg(unix)]
+const UNFETCHED: &str = "My voice files are missing. Run get-voices.sh in my folder.";
+#[cfg(windows)]
+const UNFETCHED: &str = "My voice files are missing. Run get-voices.cmd in my folder.";
 
 #[derive(Clone)]
 pub struct Files { pub program: PathBuf, pub speech: PathBuf, pub voice4: PathBuf }
@@ -23,16 +27,20 @@ pub struct Files { pub program: PathBuf, pub speech: PathBuf, pub voice4: PathBu
 impl Files {
     pub fn find() -> Files {
         let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        let data = set("XDG_DATA_HOME").or_else(|| set("HOME").map(|home| home.join(".local/share"))).unwrap_or_default().join("netrunner");
-        let program = std::env::current_exe().map(|exe| exe.with_file_name("nr-voice")).unwrap_or_default();
+        #[cfg(unix)]
+        let data = set("XDG_DATA_HOME").or_else(|| set("HOME").map(|home| home.join(".local/share")));
+        #[cfg(windows)]
+        let data = set("LOCALAPPDATA").or_else(|| set("USERPROFILE").map(|home| home.join(r"AppData\Local")));
+        let data = data.unwrap_or_default().join("netrunner");
+        let program = std::env::current_exe().map(|exe| exe.with_file_name(format!("nr-voice{}", std::env::consts::EXE_SUFFIX))).unwrap_or_default();
         Files { program, speech: data.join("speech"), voice4: data.join("voice4") }
     }
     pub fn missing(&self) -> Option<&'static str> {
         if !self.program.is_file() { return Some("My voice program, nr-voice, has to lie beside me."); }
         let models = [EARS, LIGHT].iter().all(|model| self.speech.join(model).is_dir());
-        (!models).then_some("My voice files are missing. Run get-voices.sh in my folder.")
+        (!models).then_some(UNFETCHED)
     }
-    pub fn voice4(&self) -> bool { self.voice4.join("libnr-voice4.so").is_file() }
+    pub fn voice4(&self) -> bool { cfg!(target_os = "linux") && self.voice4.join("libnr-voice4.so").is_file() }
 }
 
 #[derive(Debug, PartialEq)]
@@ -161,6 +169,8 @@ impl Child {
         command.arg(&files.speech);
         if !hears { command.arg("--raised"); }
         if hears || files.voice4() { command.arg("--voice4").arg(&files.voice4); }
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let mut process = command.env_clear().envs(link::env()).current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let (Some(into), Some(out)) = (process.stdin.take(), process.stdout.take()) else { return Err(std::io::ErrorKind::BrokenPipe.into()) };
         *lock(&shared.child) = Some(process);
@@ -332,7 +342,7 @@ impl Worker {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::path::Path;
@@ -352,7 +362,10 @@ mod tests {
         (Voice::start(files, WAIT, idle, 80, move |h| { let _ = tell.send(h); }), told)
     }
     fn runs(folder: &Path) -> Vec<u32> { std::fs::read_to_string(folder.join("runs")).unwrap_or_default().lines().map(|l| l.parse().unwrap()).collect() }
+    #[cfg(target_os = "linux")]
     fn alive(pid: u32) -> bool { std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) }
+    #[cfg(not(target_os = "linux"))]
+    fn alive(pid: u32) -> bool { Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().is_ok_and(|out| out.stdout.first().is_some_and(|&state| state != b'Z')) }
     #[track_caller]
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
         let begin = Instant::now();
@@ -514,9 +527,11 @@ done"#);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    const WHERE_ERRORS_GO: &str = if cfg!(target_os = "linux") { "readlink /proc/$$/fd/2" } else { "/usr/sbin/lsof -a -p $$ -d 2 -Fn | sed -n 's/^n//p'" };
+
     #[test]
     fn the_child_gets_her_short_environment_no_stderr_the_mood_and_voice_4_when_there() {
-        let (folder, files) = stand_in("given", &format!("d=${{0%/*}}\nenv > \"$d/env\"; readlink /proc/$$/fd/2 > \"$d/errors\"; echo \"$*\" > \"$d/args\"\nexec 3>>\"$d/asked\"\n{}", ANSWERS.replace("do id=", "do echo \"$line\" >&3; id=")));
+        let (folder, files) = stand_in("given", &format!("d=${{0%/*}}\nenv > \"$d/env\"; {WHERE_ERRORS_GO} > \"$d/errors\"; echo \"$*\" > \"$d/args\"\nexec 3>>\"$d/asked\"\n{}", ANSWERS.replace("do id=", "do echo \"$line\" >&3; id=")));
         let (voice, told) = heard(files.clone(), IDLE);
         let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_default();
         let said = |seq| {
@@ -533,7 +548,8 @@ done"#);
         std::fs::write(files.voice4.join("libnr-voice4.so"), "").unwrap();
         voice.off();
         said(2);
-        assert!(read("args").ends_with(&format!("--raised --voice4 {}\n", files.voice4.display())), "{}", read("args"));
+        let with = if cfg!(target_os = "linux") { format!("--raised --voice4 {}\n", files.voice4.display()) } else { "speech --raised\n".into() };
+        assert!(read("args").ends_with(&with), "{}", read("args"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
