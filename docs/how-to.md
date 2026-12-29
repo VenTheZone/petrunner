@@ -3,9 +3,14 @@
 From nothing to a character who talks with you about your code. Each step works
 without the ones after it.
 
-You need a PC with Linux (x86-64), a Wayland desktop such as Hyprland, Sway, KDE,
-niri or COSMIC, and a graphics card. GNOME and X11 do not work yet. On NixOS
-[build her yourself](../README.md#build-and-start) and go on with step 2.
+You need an x86-64 PC and one of these:
+
+- **Linux** with a Wayland desktop such as Hyprland, Sway, KDE, niri or COSMIC,
+  and a graphics card. GNOME and X11 do not work yet. On NixOS
+  [build her yourself](../README.md#build-and-start) and go on with step 2.
+- **Windows 11.** This is a beta: GitHub's Windows machines build and try her,
+  but no real graphics card, loudspeaker, microphone or second monitor has been
+  tried there.
 
 ## 1. Get her
 
@@ -15,12 +20,12 @@ niri or COSMIC, and a graphics card. GNOME and X11 do not work yet. On NixOS
 
 Then type `/petrunner` and pick **Download**. She appears on your desktop.
 
-**With anything else**, or to try her alone, paste this into a terminal:
+**With anything else on Linux**, or to try her alone, paste this into a terminal:
 
-    mkdir -p ~/.local/share/petrunner/0.1.0 && cd ~/.local/share/petrunner/0.1.0
-    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.1.0/petrunner-0.1.0-x86_64-linux.tar.gz
-    sha256sum petrunner-0.1.0-x86_64-linux.tar.gz
-    tar -xzf petrunner-0.1.0-x86_64-linux.tar.gz && rm petrunner-0.1.0-x86_64-linux.tar.gz
+    mkdir -p ~/.local/share/petrunner/0.2.0 && cd ~/.local/share/petrunner/0.2.0
+    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.2.0/petrunner-0.2.0-x86_64-linux.tar.gz
+    sha256sum petrunner-0.2.0-x86_64-linux.tar.gz
+    tar -xzf petrunner-0.2.0-x86_64-linux.tar.gz && rm petrunner-0.2.0-x86_64-linux.tar.gz
     ./petrunner
 
 The third line prints a sum. Compare it with the one on the
@@ -31,10 +36,28 @@ If she does not appear, look at [the packages she needs](../README.md#download).
 So that the word `petrunner` works in every terminal, whichever way you got her:
 
     mkdir -p ~/.local/bin
-    ln -s ~/.local/share/petrunner/0.1.0/petrunner ~/.local/bin/petrunner
+    ln -s ~/.local/share/petrunner/0.2.0/petrunner ~/.local/bin/petrunner
 
 If the terminal then does not know the word, `~/.local/bin` is not on your
 `PATH`; most distributions add it when you log in again.
+
+### On Windows, by hand
+
+1. Load `petrunner-0.2.0-x86_64-windows.zip` from the
+   [release page](https://github.com/VenTheZone/petrunner/releases).
+2. To compare its sum with the one on that page, type this in PowerShell, in the
+   folder of the download:
+
+       Get-FileHash petrunner-0.2.0-x86_64-windows.zip
+
+3. Right-click the zip, **Extract All**, and give
+   `%LOCALAPPDATA%\petrunner\0.2.0` as the folder. The plugins look for her
+   there.
+4. Double-click `petrunner.exe`. She appears.
+
+The first time, Windows may show a blue box, **Windows protected your PC**. Click
+**More info**, then **Run anyway**. It comes because the program is not signed:
+a signature costs money. Compare the sum first.
 
 ## 2. Put her where you like
 
@@ -67,13 +90,18 @@ She follows one harness at a time. With several open, pick one under
 Load her voices once. The script says what it loads, how large it is and under
 which licence, and asks first:
 
-    ~/.local/share/petrunner/0.1.0/get-voices.sh voice4
+    ~/.local/share/petrunner/0.2.0/get-voices.sh voice4
 
-That is about 1.5 GB to download. Voice 4 is her main voice and needs a graphics
+On Windows, double-click `get-voices.cmd` in her folder instead.
+
+That is about 1.5 GB to download on Linux. Voice 4 is her main voice and needs a graphics
 card with Vulkan and about 1 GB of its memory. Without `voice4` at the end you get the smaller
-voice Light, about 0.6 GB, which needs no graphics card.
+voice Light, about 0.6 GB, which needs no graphics card. Windows has Light only so
+far.
 
     petrunner voice on
+
+On Windows, switch the voice on in her settings window: right-click her.
 
 She now reads the end of each task aloud, a few sentences at most. The very first
 line can take 25 seconds. `petrunner quiet`, or Quiet in her menu, stops her in
@@ -86,10 +114,14 @@ Switch the voice off where that matters.
 
     petrunner listen on
 
+or switch it on in her settings window. On Windows also look in **Settings >
+Privacy & security > Microphone**: **Microphone access** and **Let desktop apps
+access your microphone** have to be on.
+
 Hold the microphone sign beside her with the mouse, speak, and let go. Your words
 go to the agent she follows. The microphone is open only while you hold.
 
-To hold a key instead, in Hyprland:
+To hold a key instead, in Hyprland (on Windows there is the sign only):
 
     bind = SUPER, M, exec, petrunner talk
     bindr = SUPER, M, exec, petrunner talk end
@@ -100,7 +132,7 @@ You can never approve anything by voice. That always happens on your screen.
 
 | What you see | What helps |
 |---|---|
-| She does not appear | Start `petrunner` in a terminal and read what it says. GNOME and X11 are not supported yet. |
+| She does not appear | On Linux, start `petrunner` in a terminal and read what it says; GNOME and X11 are not supported yet. On Windows a box says why. |
 | She stands still while the agent works | Start a new session of the agent. Look under **Connections** whether another one is picked. |
 | "My voice files are missing" | Do step 4. |
 | She speaks with another voice than before | Voice 4 found no room on the graphics card, so Light spoke. Close a game or another AI program. |
@@ -108,11 +140,16 @@ You can never approve anything by voice. That always happens on your screen.
 
 ## Take her away
 
-If you use Freebuff, first run `petrunner freebuff remove-hooks`. Then:
+On Linux, if you use Freebuff, first run `petrunner freebuff remove-hooks`. Then:
 
     petrunner quit
     rm -r ~/.local/share/petrunner ~/.config/petrunner ~/.local/bin/petrunner
 
+On Windows, choose **Quit** in her menu and delete the folders
+`%LOCALAPPDATA%\petrunner` and `%APPDATA%\petrunner` (paste each into the address
+bar of Explorer). She writes nothing into the registry.
+
 In Claude Code also `/plugin uninstall petrunner`. Her voices lie in
-`~/.local/share/netrunner`, in the folders `speech` and `voice4`. Netrunner uses
-the same ones, so delete them only if you do not have it.
+`~/.local/share/netrunner`, on Windows in `%LOCALAPPDATA%\netrunner`, in the
+folders `speech` and `voice4`. Netrunner uses the same ones, so delete them only
+if you do not have it.

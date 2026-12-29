@@ -36,7 +36,7 @@ s = http.server.HTTPServer(("127.0.0.1", 0), H)
 print(s.server_address[1], flush=True)
 s.serve_forever()
 PY
-python3 -I "$t/serve.py" "$t/www/she.tar.gz" "$t/home/.local/share/petrunner/0.1.0" >"$t/port" 2>"$t/asked" &
+python3 -I "$t/serve.py" "$t/www/she.tar.gz" "$t/home/.local/share/petrunner/0.2.0" >"$t/port" 2>"$t/asked" &
 server=$!
 for _ in $(seq 100); do [ -s "$t/port" ] && break; sleep 0.1; done
 url=http://127.0.0.1:$(cat "$t/port")
@@ -44,7 +44,7 @@ url=http://127.0.0.1:$(cat "$t/port")
 fail() { echo "FAIL: $1" >&2; exit 1; }
 made() { sed -e "s|^nixos=.*|nixos=$t/nixos|" -e "s|^url=.*|url=$url/$1|" -e "s|^sha256=.*|sha256=$2|" "$here/get.sh" >"$t/get.sh"; }
 her() { HOME=$t/home bash "$t/get.sh" "$@"; }
-nothing() { [ -z "$(find "$t/home" ! -type d 2>/dev/null)" ] && [ ! -e "$t/home/.local/share/petrunner/0.1.0" ] && ! compgen -G "$t/home/.local/share/petrunner/.new.*" >/dev/null; }
+nothing() { [ -z "$(find "$t/home" ! -type d 2>/dev/null)" ] && [ ! -e "$t/home/.local/share/petrunner/0.2.0" ] && ! compgen -G "$t/home/.local/share/petrunner/.new.*" >/dev/null; }
 refused() {
   made "$1" "$2"
   if out=$(her install 2>&1); then fail "$3: installed"; fi
@@ -67,16 +67,16 @@ refused missing "$sum" "no such file" "download failed"
 
 made whole "$sum"
 her info | grep -q "$url/whole" || fail "info does not name the address"
-[ ! -e "$t/home/.local/share/petrunner/0.1.0" ] || fail "info installed"
+[ ! -e "$t/home/.local/share/petrunner/0.2.0" ] || fail "info installed"
 her install || fail "right sum: not installed"
 program=$(her find)
-[ "$program" = "$t/home/.local/share/petrunner/0.1.0/petrunner" ] && [ "$("$program")" = she ] || fail "right sum: no program"
-[ "$(ls -A "$t/home/.local/share/petrunner")" = 0.1.0 ] || fail "right sum: left something beside it"
+[ "$program" = "$t/home/.local/share/petrunner/0.2.0/petrunner" ] && [ "$("$program")" = she ] || fail "right sum: no program"
+[ "$(ls -A "$t/home/.local/share/petrunner")" = 0.2.0 ] || fail "right sum: left something beside it"
 
 rm -rf "$t/home"
 made race "$sum"
 her install 2>/dev/null || fail "another install got there first: this one says it failed"
-[ "$(ls -A "$t/home/.local/share/petrunner")" = 0.1.0 ] || fail "another install got there first: left something"
+[ "$(ls -A "$t/home/.local/share/petrunner")" = 0.2.0 ] || fail "another install got there first: left something"
 
 rm -rf "$t/home"
 mkdir -p "$t/home/.local/share/petrunner/.new.old" "$t/home/.local/share/petrunner/.new.young"
@@ -88,7 +88,7 @@ her install || fail "beside a leftover: not installed"
 
 rm -rf "$t/home"
 (cd "$t" && XDG_DATA_HOME=elsewhere her install) || fail "relative XDG_DATA_HOME: not installed"
-[ "$(cd "$t" && XDG_DATA_HOME=elsewhere her find)" = "$t/home/.local/share/petrunner/0.1.0/petrunner" ] || fail "relative XDG_DATA_HOME was used"
+[ "$(cd "$t" && XDG_DATA_HOME=elsewhere her find)" = "$t/home/.local/share/petrunner/0.2.0/petrunner" ] || fail "relative XDG_DATA_HOME was used"
 
 rm -rf "$t/home"
 mkdir "$t/bin"

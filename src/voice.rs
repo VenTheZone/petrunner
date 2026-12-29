@@ -19,7 +19,7 @@ const LIGHT: &str = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
 #[cfg(unix)]
 const UNFETCHED: &str = "My voice files are missing. Run get-voices.sh in my folder.";
 #[cfg(windows)]
-const UNFETCHED: &str = "My voice files are missing. Run get-voices in my folder.";
+const UNFETCHED: &str = "My voice files are missing. Run get-voices.cmd in my folder.";
 
 #[derive(Clone)]
 pub struct Files { pub program: PathBuf, pub speech: PathBuf, pub voice4: PathBuf }

@@ -27,7 +27,7 @@ const NOTE_SHOWN: Duration = Duration::from_secs(15);
 #[cfg(unix)]
 const GAVE: &str = "My voice does not work. Its files come with get-voices.sh in my folder.";
 #[cfg(windows)]
-const GAVE: &str = "My voice does not work. Its files come with get-voices in my folder.";
+const GAVE: &str = "My voice does not work. Its files come with get-voices.cmd in my folder.";
 const SHUT_AFTER: u64 = 60_000;
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.1.0
+version=0.2.0
 url=https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-x86_64-linux.tar.gz
-sha256=f8a8c16914177f2ddfe10bd41c54d6a2e974d0b5228a6cd3db25a019ecaf9a11
+sha256=
 size='about 47 MB'
 licences='Code MIT. Pictures CC BY-NC-SA 4.0, non-commercial. Fan-made, not from DeepSeek.'
 nixos=/etc/NIXOS

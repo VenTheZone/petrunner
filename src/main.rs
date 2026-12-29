@@ -83,6 +83,10 @@ fn she(asked: Asked) -> Result<(), String> {
             let switched = settings.voice && !before.voice;
             if !asked.linked && asked.change.hidden.is_none() { settings.hidden = false; }
             if settings != before && let Some(path) = &path && let Err(e) = settings.save(path) { eprintln!("petrunner: not saved: {}", e.kind()); }
+            #[cfg(all(windows, not(feature = "stand-in-mic")))]
+            for (name, _) in std::env::vars_os().filter(|v| !link::env().any(|kept| kept.0 == v.0)) {
+                unsafe { std::env::remove_var(name) };
+            }
             return window::run(settings, path, door, asked.linked, asked.change.monitor, switched);
         }
         if asked.linked { return Ok(()); }
@@ -120,10 +124,13 @@ fn main() -> ExitCode {
     }
     let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
     #[cfg(windows)]
-    if !words.iter().any(|w| w == "--linked") {
-        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
-    }
+    let clicked = !words.iter().any(|w| w == "--linked") && {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE};
+        let terminal = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0;
+        words.is_empty() && !terminal && unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_null()
+    };
+    #[cfg(windows)]
+    if clicked { std::panic::set_hook(Box::new(|_| tell_in_a_box("She stopped with a fault."))); }
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["help" | "--help" | "-h", ..] => { println!("{USAGE}"); return ExitCode::SUCCESS; }
         ["about"] => { println!("{ABOUT}"); return ExitCode::SUCCESS; }
@@ -147,8 +154,20 @@ fn main() -> ExitCode {
     };
     match she(asked) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
+        Err(why) => {
+            eprintln!("petrunner: {why}");
+            #[cfg(windows)]
+            if clicked { tell_in_a_box(&format!("She could not start: {why}")); }
+            ExitCode::FAILURE
+        }
     }
+}
+
+#[cfg(windows)]
+fn tell_in_a_box(what: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(what).as_ptr(), wide("Petrunner").as_ptr(), MB_ICONERROR | MB_SETFOREGROUND) };
 }
 
 #[cfg(test)]

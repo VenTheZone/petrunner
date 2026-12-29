@@ -3,7 +3,11 @@ import type { EngineInterface, Register } from 'claude-code'
 const LINE = 32 * 1024
 const WORK: Record<string, string> = { Read: 'read', Grep: 'read', Glob: 'read', WebFetch: 'read', WebSearch: 'read', Edit: 'write', Write: 'write', NotebookEdit: 'write' }
 
+const windows = async ($: EngineInterface) => (await $.env.get('OS')) === 'Windows_NT'
+const system32 = async ($: EngineInterface) => `${await $.env.get('SystemRoot')}\\System32`
+
 const clean = async ($: EngineInterface) => {
+  if (await windows($)) return []
   const vars = {
     HOME: await $.env.get('HOME'),
     PATH: await $.env.get('PATH'),
@@ -34,8 +38,12 @@ const clean = async ($: EngineInterface) => {
   return ['/usr/bin/env', '-i', ...Object.entries(vars).flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${value}`]))]
 }
 
-const getsh = async ($: EngineInterface, step: string, timeoutMs = 30_000) =>
-  $.process.run([...(await clean($)), 'bash', `${$.plugin.root}/get.sh`, step], { timeoutMs })
+const getsh = async ($: EngineInterface, step: string, timeoutMs = 30_000) => {
+  const argv = (await windows($))
+    ? [`${await system32($)}\\WindowsPowerShell\\v1.0\\powershell.exe`, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}\\get.ps1`, step]
+    : [...(await clean($)), 'bash', `${$.plugin.root}/get.sh`, step]
+  return $.process.run(argv, { timeoutMs })
+}
 
 const letters = (text: string, most: number) => Array.from(text).filter(c => !/^[\ud800-\udfff]$/.test(c)).slice(0, most)
 
@@ -148,7 +156,7 @@ export const register: Register = on => {
     if (!interactive) return started
     await $.command.register({ name: 'petrunner', description: 'Petrunner: get her, or bring her back' }).catch(() => {})
     session = await $.session.id()
-    folder = letters((await $.session.root()).split('/').filter(Boolean).pop() ?? '', 64).join('')
+    folder = letters((await $.session.root()).split((await windows($)) ? /[\\/]/ : '/').filter(Boolean).pop() ?? '', 64).join('')
     void link($)
     return started
   })
@@ -167,7 +175,8 @@ export const register: Register = on => {
       const program = (await getsh($, 'find')).stdout.trim()
       await link($)
       const env = await clean($)
-      for (let tries = 0; child && !heard && tries < 125; tries++) await $.process.run([...env, 'sleep', '0.2'])
+      const [pause, most] = (await windows($)) ? [[`${await system32($)}\\PING.EXE`, '-n', '2', '127.0.0.1'], 25] : [[...env, 'sleep', '0.2'], 125]
+      for (let tries = 0; child && !heard && tries < most; tries++) await $.process.run(pause)
       if (!heard) return { text: 'Petrunner could not be started.' }
       await $.process.run([...env, program, 'show'], { timeoutMs: 10_000 })
       return { text: 'Petrunner is here.' }
