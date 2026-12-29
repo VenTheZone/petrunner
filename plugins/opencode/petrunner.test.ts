@@ -200,6 +200,7 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
     assert.equal(w.runs().length, mode === "missing" ? 0 : 1, mode + ": no retries")
+    if (mode !== "missing") { await sleep(3000); console.log("DIAG", mode, gone(w.runs()[0].pid), w.runs().length) }
     if (mode === "deaf") await until(() => gone(w.runs()[0].pid))
     if (mode === "die") {
       await until(() => gone(w.runs()[0].pid))
@@ -402,8 +403,6 @@ test("the child is kept at arm's length", async (t) => {
   await begin(w, w.load())
   assert.deepEqual([w.runs()[0].cwd, w.runs()[0].err], WIN ? [join(process.cwd(), "/").slice(0, 3), ""] : ["/", "/dev/null"])
   await w.say("x".repeat(40000))
-  await sleep(3000)
-  console.log("DIAG", w.runs().length, w.runs()[0].pid, gone(w.runs()[0].pid), execFileSync("ps", ["-ax", "-o", "pid,ppid,stat,command"]).toString().split("\n").filter((l) => l.includes("petrunner")).join(" | "))
   await until(() => gone(w.runs()[0].pid))
 
   const deaf = world(t, { mode: "deaf" })

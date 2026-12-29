@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { basename, isAbsolute, join } from "node:path"
 
 const VERSION = "0.2.0"
+(globalThis as any).n = 0
 const WIN = process.platform === "win32"
 const MAC = process.platform === "darwin"
 const ENV = WIN
@@ -52,6 +53,8 @@ export default {
       const out = JSON.stringify(line) + "\n"
       unread += out.length
       child.stdin.write(out, () => { unread -= out.length })
+      if ((globalThis as any).diag !== child && (unread > 500000 || child.stdin.writableLength > 500000)) { (globalThis as any).diag = child; console.log("DIAG queue", unread, child.stdin.writableLength) }
+      if (line && (line as any).t === "state" && ++(globalThis as any).n % 10000 === 0) console.log("DIAG at", unread, child.stdin.writableLength)
     }
     const mine = (x: any) => x.here && !x.parent
 
@@ -73,7 +76,6 @@ export default {
       let buffer = ""
       next.stdout.setEncoding("utf8")
       next.stdout.on("data", (data: string) => {
-        if (data.length > 500) console.log("DIAG chunk", data.length, buffer.length)
         const lines = (buffer + data).split("\n")
         buffer = lines.pop()!
         if (buffer.length > 32768) return void next.kill("SIGKILL")
