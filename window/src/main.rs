@@ -1,6 +1,8 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod client;
 mod look;
 mod model;
+#[cfg_attr(windows, path = "one_windows.rs")]
 mod one;
 mod stage;
 mod ui;

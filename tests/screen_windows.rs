@@ -11,6 +11,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Console::{AllocConsole, CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -118,7 +120,7 @@ fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Seen { hwnd: usize, shown: bool, x: i32, y: i32, w: i32, h: i32, style: u32 }
 
-struct Desk { folder: PathBuf, her: Option<Child>, ground: HWND }
+struct Desk { folder: PathBuf, exe: PathBuf, her: Option<Child>, ground: HWND }
 impl Drop for Desk {
     fn drop(&mut self) {
         if let Some(mut her) = self.her.take() { let _ = her.kill(); let _ = her.wait(); }
@@ -131,7 +133,7 @@ impl Drop for Desk {
 }
 impl Desk {
     fn command(&self, words: &str) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_petrunner"));
+        let mut c = Command::new(&self.exe);
         c.args(words.split_whitespace()).env_clear().env("LOCALAPPDATA", &self.folder).env("APPDATA", self.folder.join("config")).env("USERPROFILE", &self.folder).env("TEMP", &self.folder).env("TMP", &self.folder)
             .envs(std::env::vars_os().filter(|v| v.0.to_str().is_some_and(|n| n.eq_ignore_ascii_case("SystemRoot") || n.starts_with("VK_") || n.starts_with("WGPU_"))));
         c
@@ -260,6 +262,102 @@ fn hers(shot: &Shot, without: &Shot, w: Seen) -> usize {
     (w.y..w.y + w.h).flat_map(|y| (w.x..w.x + w.w).map(move |x| (x, y))).filter(|&(x, y)| shot.differs(without, x, y)).count()
 }
 
+fn clipboard() -> String {
+    unsafe {
+        until("the clipboard", || (OpenClipboard(std::ptr::null_mut()) != 0).then_some(()));
+        let memory = GetClipboardData(13 );
+        let mut text = String::new();
+        if !memory.is_null() {
+            let from = GlobalLock(memory).cast::<u16>();
+            let length = (0..).take_while(|&i| *from.add(i) != 0).count();
+            text = String::from_utf16_lossy(std::slice::from_raw_parts(from, length));
+            GlobalUnlock(memory);
+        }
+        CloseClipboard();
+        text
+    }
+}
+
+fn voice_and_microphone(desk: &mut Desk, stand_in: &str, empty: &Shot) {
+    let program = desk.folder.join("program");
+    fs::create_dir_all(&program).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_petrunner"), program.join("petrunner.exe")).unwrap();
+    fs::copy(stand_in, program.join("nr-voice.exe")).unwrap();
+    for model in ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"] { fs::create_dir_all(desk.folder.join("netrunner").join("speech").join(model)).unwrap(); }
+    desk.exe = program.join("petrunner.exe");
+    let asked = || fs::read_to_string(program.join("asked")).unwrap_or_default();
+
+    desk.start("figure puppet size 360 voice on voice light listen on", 0);
+    desk.shown("Petrunner");
+    let mut link = desk.command("link pretend").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (told, lines) = mpsc::channel();
+    let out = BufReader::new(link.stdout.take().unwrap());
+    std::thread::spawn(move || out.lines().map_while(Result::ok).for_each(|line| drop(told.send(line))));
+    let mut say = link.stdin.take().unwrap();
+    for line in [r#"{"t":"open","s":"b1","name":"my-project"}"#, r#"{"t":"typed","s":"b1"}"#] { writeln!(say, "{line}").unwrap(); }
+    desk.shown("Petrunner sign");
+    assert!(!asked().contains("hear"), "nothing is heard before you talk");
+    for line in [r#"{"t":"state","s":"b1","e":"run"}"#, r#"{"t":"text","s":"b1","text":"The words are ready."}"#, r#"{"t":"state","s":"b1","e":"done"}"#] { writeln!(say, "{line}").unwrap(); }
+    until("the line to be said", || asked().contains("say The words are ready.").then_some(()));
+
+    desk.say("talk");
+    desk.picture().keep("listening");
+    desk.say("talk end");
+    let prompt = until("the words at the harness", || lines.try_recv().ok().filter(|line| line.starts_with(r#"{"t":"prompt""#)));
+    assert!(prompt.contains("words of the stand-in") && prompt.contains("speech-to-text"), "{prompt}");
+    let id = serde_json::from_str::<serde_json::Value>(&prompt).unwrap()["id"].as_u64().unwrap();
+    writeln!(say, r#"{{"t":"took","id":{id},"how":"sent"}}"#).unwrap();
+
+    unsafe { if OpenClipboard(std::ptr::null_mut()) != 0 { EmptyClipboard(); CloseClipboard(); } }
+    desk.gone("Petrunner card");
+    desk.say("talk");
+    let card = desk.shown("Petrunner card");
+    let with = desk.picture();
+    with.keep("kept");
+    assert!(hers(&with, empty, card) > (card.w * card.h / 2) as usize, "{card:?}");
+    assert_eq!(clipboard(), "", "not before Copy");
+    let dots = |n: i32| n * card.w.min(400) / 400;
+    desk.click((card.x + card.w - 16 - dots(20).max(12), card.y + card.h - 16 - 15), false);
+    until("the words on the clipboard", || (clipboard() == "words of the stand-in").then_some(()));
+
+    desk.say("listen off");
+    desk.gone("Petrunner sign");
+    desk.say("quit");
+    desk.ended();
+    drop(say);
+    let _ = link.wait();
+    assert!(!desk.command("talk").output().unwrap().stdout.is_empty(), "a talk key starts nobody");
+}
+
+fn settings_window(desk: &mut Desk) {
+    let beside = desk.exe.with_file_name("petrunner-window.exe");
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_petrunner")).with_file_name("petrunner-window.exe");
+    if !built.is_file() { return eprintln!("NOT TRIED: the settings window, petrunner-window.exe is not built"); }
+    if built != beside { fs::copy(&built, &beside).unwrap(); }
+    desk.start("figure puppet", 0);
+    desk.shown("Petrunner");
+    desk.say("settings");
+    if wine() {
+        desk.say("quit");
+        desk.ended();
+        return eprintln!("NOT TRIED under wine: the settings window");
+    }
+    let find = || {
+        let hwnd = unsafe { FindWindowW(std::ptr::null(), wide("Petrunner settings").as_ptr()) };
+        (unsafe { IsWindowVisible(hwnd) } != 0).then_some(hwnd)
+    };
+    let window = until("the settings window", find);
+    sleep(Duration::from_secs(5));
+    desk.picture().keep("settings");
+    let mut second = Command::new(&beside).env_clear().envs(desk.command("").get_envs().filter_map(|(k, v)| v.map(|v| (k, v)))).spawn().unwrap();
+    until("the second to end", || second.try_wait().unwrap()).success().then_some(()).expect("the second ends well");
+    assert_eq!(find(), Some(window), "the one window is still there");
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+    until("the settings window to close", || find().is_none().then_some(()));
+    desk.say("quit");
+    desk.ended();
+}
+
 #[test]
 #[ignore = "takes the pointer of the desktop it runs on"]
 fn on_a_desktop() {
@@ -271,7 +369,7 @@ fn on_a_desktop() {
     COLOUR.store(GROUND as usize, SeqCst);
     let ground = window("PetrunnerBelow", WS_OVERLAPPEDWINDOW, RECT { bottom: area.bottom - 1, ..area });
     unsafe { SetForegroundWindow(ground) };
-    let mut desk = Desk { folder, her: None, ground };
+    let mut desk = Desk { folder, exe: env!("CARGO_BIN_EXE_petrunner").into(), her: None, ground };
 
     let about = desk.command("about").output().unwrap();
     assert!(about.status.success() && String::from_utf8_lossy(&about.stdout).contains("Petrunner"), "{about:?}");
@@ -386,11 +484,18 @@ fn on_a_desktop() {
     let (on, _) = on_and_beside(&shot, &empty, high);
     desk.click(on, true);
     let menu = desk.shown("Petrunner card");
-    let row = (menu.h - 32 * menu.h / 182) / 5;
-    desk.click((menu.x + menu.w / 2, menu.y + 16 * menu.h / 182 + 3 * row + row / 2), false);
+    let row = (menu.h - 32 * menu.h / 212) / 6;
+    desk.click((menu.x + menu.w / 2, menu.y + 16 * menu.h / 212 + 3 * row + row / 2), false);
     desk.gone("Petrunner");
     desk.say("quit");
     desk.ended();
+
+    match option_env!("CARGO_BIN_EXE_stand-in-voice") {
+        Some(stand_in) => voice_and_microphone(&mut desk, stand_in, &empty),
+        None => eprintln!("NOT TRIED: her voice and her microphone, this needs --features stand-in-mic"),
+    }
+    settings_window(&mut desk);
+    desk.exe = env!("CARGO_BIN_EXE_petrunner").into();
 
     desk.start("", 0);
     let w = desk.shown("Petrunner");

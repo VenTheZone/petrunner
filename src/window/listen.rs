@@ -92,7 +92,6 @@ impl Win {
     }
     pub(super) fn talk(&mut self, test: Option<u64>, pointer: bool) -> Result<(), &'static str> {
         if let Some((talk, _)) = &self.listen.talk { return if talk.test.is_some() == test.is_some() { Ok(()) } else { Err("my microphone is in use") }; }
-        if cfg!(windows) { return Err("not yet on Windows: her microphone"); }
         if !self.settings.listen { self.noted(OFF); return Err("my microphone is off"); }
         if self.settings.hidden { return Err("I am hidden, so my microphone stays closed"); }
         let freebuff = test.is_none() && self.pet.chosen() == Some(FREEBUFF);
@@ -346,7 +345,7 @@ impl Win {
         Some(Content::Kept(vec![part("You said", true), part(&pet::masked(text), false), part(why, false)]))
     }
     pub(super) fn sign_says(&self) -> Option<(bool, String)> {
-        if cfg!(windows) || !self.settings.listen || self.settings.hidden { return None; }
+        if !self.settings.listen || self.settings.hidden { return None; }
         let name = self.pet.followed().map(|s| s.2).unwrap_or_default();
         Some(match &self.listen.talk {
             Some((talk, _)) if talk.test.is_some() => (true, "microphone test".into()),

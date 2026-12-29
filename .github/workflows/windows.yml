@@ -1,5 +1,3 @@
-# Builds her on a real Windows and runs all her tests for it there, her window included. It is for the published layout, with
-# netrunner inside the project.
 name: windows
 on:
   push:
@@ -10,22 +8,52 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
-      - run: cargo build --release --locked
-      - run: cargo test --release --locked
-      - run: |
-          mkdir pictures
+      - run: cargo build --release --locked -p petrunner -p petrunner-window
+      - run: cargo test --release --locked -p petrunner -p petrunner-window
+      - name: her window, her voice and microphone with stand-ins, and her settings window
+        run: |
+          mkdir pictures, target\stand-in\release
+          copy target\release\petrunner-window.exe target\stand-in\release
           $env:PETRUNNER_OUT = "$PWD\pictures"
-          cargo test --release --locked --test screen_windows -- --ignored --nocapture
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          cargo test --release --locked --target-dir target\stand-in --features stand-in-mic --test screen_windows -- --ignored --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pictures
           path: pictures
           if-no-files-found: ignore
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            netrunner/voice/sherpa-onnx
+            models
+          key: voice-${{ hashFiles('netrunner/voice/get-lib.sh', 'get-voices.sh') }}
+      - name: the library and the models, each checked against its pinned sum
+        shell: bash
+        run: |
+          [ -d netrunner/voice/sherpa-onnx ] || netrunner/voice/get-lib.sh
+          [ -d models ] && exit 0
+          eval "$(grep -E '^(sherpa|ears|light|ears_url|ears_sha|light_url|light_sha)=' get-voices.sh)"
+          mkdir fetched models.new
+          curl -fL --retry 3 -o fetched/ears "$ears_url"
+          curl -fL --retry 3 -o fetched/light "$light_url"
+          printf '%s  %s\n' "$ears_sha" fetched/ears "$light_sha" fetched/light | sha256sum -c -
+          tar -xjf fetched/ears -C models.new
+          tar -xjf fetched/light -C models.new
+          mv models.new models
+      - name: nr-voice, with one line through Light and one sentence through Parakeet
+        working-directory: netrunner
+        run: |
+          cargo build --release --locked -p nr-voice
+          cargo test --release --locked -p nr-voice
+          $env:NR_VOICE_MODELS = "$PWD\..\models"
+          cargo test --release --locked -p nr-voice --test voice -- --ignored --nocapture the_program_hears_the_sample_of_the_ear the_program_answers_json_lines the_program_ends_when_its_parent_is_killed

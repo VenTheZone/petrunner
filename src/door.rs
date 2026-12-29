@@ -61,8 +61,8 @@ mod sys {
 #[path = "door_windows.rs"]
 mod sys;
 
-use sys::{Listener, Stream};
-pub use sys::folder;
+use sys::Listener;
+pub use sys::{Stream, folder};
 #[cfg(unix)]
 pub use sys::{check, me};
 

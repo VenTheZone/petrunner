@@ -114,8 +114,8 @@ fn a_link_starts_her_and_she_outlives_it() {
     let kept = fs::read_to_string(local.join(r"config\petrunner\settings.json")).unwrap();
     assert!(kept.contains(r#""size":200"#), "{kept}");
     let (code, why) = run(&local, &["talk"]);
-    assert!(code == Some(1) && why.contains("not yet on Windows"), "{code:?} {why}");
-    for words in [&["freebuff", "on"][..], &["mic", "freebuff"], &["settings"]] {
+    assert!(code == Some(1) && why.contains("microphone is off"), "{code:?} {why}");
+    for words in [&["freebuff", "on"][..], &["mic", "freebuff"]] {
         let (code, why) = run(&local, words);
         assert!(code == Some(1) && why.contains("on Windows"), "{words:?}: {why}");
     }

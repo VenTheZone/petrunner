@@ -1,11 +1,9 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod draw;
-#[cfg_attr(windows, path = "mic_windows.rs")]
 mod mic;
 mod pet;
 #[cfg_attr(windows, path = "press_windows.rs")]
 mod press;
-#[cfg_attr(windows, path = "voice_windows.rs")]
 mod voice;
 mod window;
 
@@ -103,8 +101,13 @@ fn settings() -> ExitCode {
 }
 #[cfg(windows)]
 fn settings() -> ExitCode {
-    eprintln!("petrunner: not yet on Windows: the settings window");
-    ExitCode::FAILURE
+    match link::settings_window().and_then(|window| link::start_her(&window, &[])) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {

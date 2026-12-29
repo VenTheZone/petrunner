@@ -979,6 +979,7 @@ dependencies = [
  "sha2",
  "sherpa-onnx",
  "unicode-normalization",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
