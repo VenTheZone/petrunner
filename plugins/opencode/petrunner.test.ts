@@ -200,7 +200,6 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
     assert.equal(w.runs().length, mode === "missing" ? 0 : 1, mode + ": no retries")
-    if (mode !== "missing") { await sleep(3000); console.log("DIAG", mode, gone(w.runs()[0].pid), w.runs().length) }
     if (mode === "deaf") await until(() => gone(w.runs()[0].pid))
     if (mode === "die") {
       await until(() => gone(w.runs()[0].pid))
