@@ -16,7 +16,10 @@ head -c 100000 /dev/urandom >"$t/pack/voice4/libnr-voice4.so"
 tar -cjf "$t/www/ears" -C "$t/pack" "$ears"
 tar -cjf "$t/www/light" -C "$t/pack" "$light"
 tar -czf "$t/www/voice4" -C "$t/pack/voice4" .
-sum() { sha256sum "$t/www/$1" | cut -d' ' -f1; }
+mac=
+[ "$(uname -s)" != Darwin ] || mac=1
+if [ -n "$mac" ]; then hash=(shasum -a 256); else hash=(sha256sum); fi
+sum() { "${hash[@]}" "$t/www/$1" | cut -d' ' -f1; }
 ears_sum=$(sum ears) light_sum=$(sum light) voice4_sum=$(sum voice4) zeros=$(printf '0%.0s' {1..64})
 
 cat >"$t/serve.py" <<'PY'
@@ -50,7 +53,7 @@ made() {
     -e "s|^light_url=.*|light_url=$url/whole/light|" -e "s|^light_sha=.*|light_sha=$light_sum|" \
     -e "s|^voice4_url=.*|voice4_url=$url/whole/voice4|" -e "s|^voice4_sha=.*|voice4_sha=$3|" "$here/get-voices.sh" >"$t/get.sh"
 }
-get() { HOME=$t/home bash "$t/get.sh" "$@" </dev/null 2>&1; }
+get() { HOME=$t/home "$BASH" "$t/get.sh" "$@" </dev/null 2>&1; }
 base=$t/home/.local/share/netrunner
 files() { find "$t/home" ! -type d 2>/dev/null | sort; }
 leftovers() { find "$t/home" -name '.new.*' 2>/dev/null; }
@@ -62,8 +65,13 @@ refused() {
 
 made whole "$ears_sum" "$voice4_sum"
 refused "Nothing was loaded" voice4
-[[ $out == *"Parakeet"*"CC BY 4.0"*"OpenRAIL-M"*"rules of use"*"CC BY-NC-SA 4.0"*"Please do not use her voice to deceive anyone."*"Vulkan"* ]] || fail "what it loads is not said: $out"
-if out=$(echo y | HOME=$t/home bash "$t/get.sh" 2>&1); then fail "a pipe was taken for a yes"; fi
+[[ $out == *"Parakeet"*"CC BY 4.0"*"OpenRAIL-M"*"rules of use"* ]] || fail "what it loads is not said: $out"
+if [ -n "$mac" ]; then
+  [[ $out == *"Voice 4 is for Linux only."* ]] && [[ $out != *Vulkan* ]] || fail "Voice 4 is offered on a Mac: $out"
+else
+  [[ $out == *"CC BY-NC-SA 4.0"*"Please do not use her voice to deceive anyone."*"Vulkan"* ]] || fail "what Voice 4 is is not said: $out"
+fi
+if out=$(echo y | HOME=$t/home "$BASH" "$t/get.sh" 2>&1); then fail "a pipe was taken for a yes"; fi
 [ ! -s "$t/asked" ] || fail "asked the server without a yes"
 
 made whole "$zeros" "$voice4_sum"
@@ -81,9 +89,9 @@ PATH=$t/bin:$PATH refused "Not enough disk space" --yes
 
 for sig in INT TERM; do
   made stall "$ears_sum" "$voice4_sum"
-  HOME=$t/home python3 -I - "$t/get.sh" "$sig" "$base/speech" <<'PY' || fail "$sig: did not end"
+  HOME=$t/home python3 -I - "$t/get.sh" "$sig" "$base/speech" "$BASH" <<'PY' || fail "$sig: did not end"
 import os, signal, subprocess, sys, time, glob
-p = subprocess.Popen(["bash", sys.argv[1], "--yes"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+p = subprocess.Popen([sys.argv[4], sys.argv[1], "--yes"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for _ in range(100):
     if glob.glob(sys.argv[3] + "/.new.*/archive"):
         break
@@ -120,7 +128,7 @@ rm -rf "$t/home"
 made whole "$ears_sum" "$voice4_sum"
 out=$(XDG_DATA_HOME=$t/home/elsewhere get voice4 --yes) || fail "right sum: $out"
 other=$t/home/elsewhere/netrunner
-cmp "$other/voice4/libnr-voice4.so" "$t/pack/voice4/libnr-voice4.so" && cmp "$other/speech/$ears/tokens.txt" "$t/pack/$ears/tokens.txt" &&
+{ if [ -n "$mac" ]; then [ ! -e "$other/voice4" ]; else cmp "$other/voice4/libnr-voice4.so" "$t/pack/voice4/libnr-voice4.so"; fi; } && cmp "$other/speech/$ears/tokens.txt" "$t/pack/$ears/tokens.txt" &&
   [ -f "$other/speech/$light/voice.bin" ] && [ -z "$(leftovers)" ] || fail "right sum: $(files)"
 (cd "$t" && XDG_DATA_HOME=relative get --yes >/dev/null) && [ -d "$base/speech/$ears" ] && [ ! -e "$t/relative" ] || fail "relative XDG_DATA_HOME was used"
 

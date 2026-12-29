@@ -1,15 +1,20 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { execFileSync } from "node:child_process"
 import extension from "./index.ts"
 
+const WIN = process.platform === "win32"
+const PROGRAM = WIN ? "petrunner.exe" : "petrunner"
+const PROGRAM_DIR = WIN ? "petrunner" : ".local/share/petrunner"
+const inside = (at: string) => process.platform === "darwin" && at === "0.2.0" ? "Petrunner.app/Contents/MacOS" : ""
 const STAND_IN = `#!/usr/bin/env node
-const fs = require("node:fs"), at = (f) => require("node:path").join(__dirname, f)
+const fs = require("node:fs"), at = (f) => require("node:path").join(process.platform === "win32" ? require("node:path").dirname(process.execPath) : __dirname, f)
 const read = (f) => { try { return fs.readFileSync(at(f), "utf8") } catch { return "" } }
 const mode = read("mode")
-fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: fs.readlinkSync("/proc/self/fd/2") }) + "\\n")
+fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: process.platform === "win32" ? "" : process.platform === "linux" ? fs.readlinkSync("/proc/self/fd/2") : fs.fstatSync(2).rdev === fs.statSync("/dev/null").rdev ? "/dev/null" : "not /dev/null" }) + "\\n")
 setTimeout(() => process.stdout.write(read("want")), mode === "slow" ? 500 : 0)
 if (mode === "die") setTimeout(() => process.exit(1), 50)
 setTimeout(() => process.exit(0), 30000)
@@ -20,17 +25,27 @@ if (mode !== "deaf") {
 }
 `
 
+const built = (() => {
+  if (!WIN) return ""
+  const dir = mkdtempSync(join(tmpdir(), "petrunner-stand-in-"))
+  writeFileSync(join(dir, "stand-in.js"), STAND_IN.slice(STAND_IN.indexOf("\n") + 1))
+  execFileSync(process.execPath, ["build", "--compile", join(dir, "stand-in.js"), "--outfile", join(dir, PROGRAM)])
+  process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
+  return join(dir, PROGRAM)
+})()
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const until = async (f: () => any) => { for (let i = 0; i < 1500; i++) { if (f()) return; await sleep(10) } assert.fail("timed out: " + f) }
 
-function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.1.0" } = {}) {
+function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.2.0" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "petrunner-pi-"))
-  const bin = join(home, ".local/share/petrunner", at)
+  const bin = join(home, PROGRAM_DIR, at, inside(at))
   mkdirSync(bin, { recursive: true })
-  if (installed) writeFileSync(join(bin, "petrunner"), STAND_IN, { mode: 0o755 })
+  if (installed) { if (WIN) copyFileSync(built, join(bin, PROGRAM)); else writeFileSync(join(bin, PROGRAM), STAND_IN, { mode: 0o755 }) }
   writeFileSync(join(bin, "want"), JSON.stringify({ t: "want", ...want }) + "\n")
   writeFileSync(join(bin, "mode"), mode)
   process.env.HOME = home
+  process.env.LOCALAPPDATA = home
   process.env.SECRET_API_KEY = "SECRETKEY"
   delete process.env.XDG_DATA_HOME
   delete process.env.PETRUNNER_PI
@@ -60,7 +75,7 @@ function world(t: any, { want = { state: true, text: true } as any, mode = "", i
     for (const p of loaded) p.emit("session_shutdown", { reason: "quit" })
     await sleep(100)
     for (const r of runs()) try { process.kill(r.pid) } catch {}
-    rmSync(home, { recursive: true, force: true })
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) } catch {}
   })
   return { load, say, set, file, lines, runs, calls }
 }
@@ -274,14 +289,14 @@ test("no prompt while Pi compacts by hand", async (t) => {
 
 test("the child is kept at arm's length", async (t) => {
   const broken = world(t, { installed: false })
-  broken.set("petrunner", "#!/nonexistent\n")
-  chmodSync(join(process.env.HOME!, ".local/share/petrunner/0.1.0/petrunner"), 0o755)
+  broken.set(PROGRAM, "#!/nonexistent\n")
+  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.0", inside("0.2.0"), PROGRAM), 0o755)
   broken.load().emit("agent_start")
   await sleep(300)
 
   const w = world(t)
   await begin(w)
-  assert.deepEqual([w.runs()[0].cwd, w.runs()[0].err], ["/", "/dev/null"])
+  assert.deepEqual([w.runs()[0].cwd, w.runs()[0].err], WIN ? [join(process.cwd(), "/").slice(0, 3), ""] : ["/", "/dev/null"])
   await w.say("x".repeat(40000))
   await until(() => gone(w.runs()[0].pid))
 
@@ -294,9 +309,9 @@ test("the child is kept at arm's length", async (t) => {
 
 test("a program built here is used before the downloaded one", async (t) => {
   const w = world(t, { at: "local" })
-  const download = join(process.env.HOME!, ".local/share/petrunner/0.1.0")
+  const download = join(process.env.HOME!, PROGRAM_DIR, "0.2.0")
   mkdirSync(download, { recursive: true })
-  writeFileSync(join(download, "petrunner"), "#!/bin/sh\n", { mode: 0o755 })
+  writeFileSync(join(download, PROGRAM), "#!/bin/sh\n", { mode: 0o755 })
   process.env.XDG_DATA_HOME = "relative"
   w.load()
   await until(() => w.lines().length === 1)

@@ -32,7 +32,7 @@ impl Dispatch2<ZwlrDataControlDeviceV1, Win> for Quiet {
     fn event(&self, win: &mut Win, _: &ZwlrDataControlDeviceV1, event: device::Event, _: &Connection, _: &QueueHandle<Win>) {
         match event {
             device::Event::Selection { id: Some(offer) } | device::Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
-            device::Event::Finished => if let Some(device) = win.clip.device.take() { device.destroy(); },
+            device::Event::Finished => if let Some(device) = win.sys.clip.device.take() { device.destroy(); },
             _ => {}
         }
     }

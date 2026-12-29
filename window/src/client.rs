@@ -1,6 +1,5 @@
-use petrunner::door::{self, Knock};
+use petrunner::door::{self, Knock, Stream};
 use petrunner::words::{self, Reply};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,7 +7,7 @@ const AGAIN: Duration = Duration::from_millis(500);
 const WRITE: Duration = Duration::from_secs(2);
 
 pub enum Event {
-    There(Reply, UnixStream),
+    There(Reply, Stream),
     Heard(Reply),
     Gone,
     Refused(String),
@@ -95,11 +94,14 @@ mod tests {
         assert!(matches!(next(&events), Event::Gone));
         assert!(matches!(next(&events), Event::There(..)));
 
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        replies.lock().unwrap().clear();
-        assert!(matches!(next(&events), Event::Gone));
-        assert!(matches!(next(&events), Event::Refused(why) if why.contains("refused")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            replies.lock().unwrap().clear();
+            assert!(matches!(next(&events), Event::Gone));
+            assert!(matches!(next(&events), Event::Refused(why) if why.contains("refused")));
+        }
         drop(door);
         std::fs::remove_dir_all(base).unwrap();
     }

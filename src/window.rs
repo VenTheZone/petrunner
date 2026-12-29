@@ -1,38 +1,22 @@
-mod clip;
 mod listen;
+#[cfg_attr(target_os = "linux", path = "window/wayland.rs")]
+#[cfg_attr(target_os = "macos", path = "window/mac.rs")]
+#[cfg_attr(windows, path = "window/windows.rs")]
+mod sys;
 
 use crate::art::Art;
 use crate::door::{Door, Event};
-use crate::draw::{self, Action, Card, Letters, Row};
+use crate::draw::{Action, Card, Letters, Row};
 use crate::pet::{self, Bubble, Kind, Pet};
 use crate::voice::{self, Heard, Voice};
 use crate::words::{self, Change, Now, Reply, Said, State};
 use crate::{Figure, SIZES, SEE_THROUGH, Settings};
-use petrunner::{freebuff, link, pose::Pose};
-use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
-    delegate_dispatch2, delegate_registry,
-    dispatch2::Dispatch2,
-    output::{OutputHandler, OutputState},
-    reexports::{
-        calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic},
-        calloop_wayland_source::WaylandSource,
-        client::{Connection, Proxy, QueueHandle, globals::registry_queue_init, protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_subsurface::WlSubsurface, wl_surface}},
-        protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
-    },
-    registry::{ProvidesRegistryState, RegistryState},
-    registry_handlers,
-    seat::{Capability, SeatHandler, SeatState, pointer::{BTN_LEFT, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler}},
-    shell::{WaylandSurface, wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure, SurfaceKind}},
-    shm::{Shm, ShmHandler, slot::{Buffer, SlotPool}},
-    subcompositor::SubcompositorState,
-};
+use petrunner::{link, pose::Pose};
 use std::collections::{HashMap, HashSet};
-use std::os::{fd::IntoRawFd, unix::net::UnixStream};
-use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use std::path::PathBuf;
 use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
+pub use sys::run;
 
 const LEAVE: Duration = Duration::from_secs(600);
 const AWAKE: Duration = Duration::from_secs(30);
@@ -41,7 +25,10 @@ const SEEN: u8 = 32;
 const OPEN: Duration = Duration::from_secs(30);
 const LEFT: Duration = Duration::from_secs(3);
 const NOTE_SHOWN: Duration = Duration::from_secs(15);
+#[cfg(unix)]
 const GAVE: &str = "My voice does not work. Its files come with get-voices.sh in my folder.";
+#[cfg(windows)]
+const GAVE: &str = "My voice does not work. Its files come with get-voices.cmd in my folder.";
 const SHUT_AFTER: u64 = 60_000;
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,29 +111,15 @@ fn home(size: (i32, i32), monitors: &[Rect]) -> Option<(i32, i32)> {
     Some((m.x + m.w - size.0 - 24, m.y + m.h - size.1))
 }
 
-struct Screen {
-    output: wl_output::WlOutput, whole: LayerSurface, port: WpViewport, her: wl_surface::WlSurface, sub: WlSubsurface,
-    size: Option<(u32, u32)>, clear: Option<Buffer>,
-    region: Vec<Rect>, there: bool,
-    card: wl_surface::WlSurface, card_sub: WlSubsurface, card_there: bool,
-    sign: wl_surface::WlSurface, sign_sub: WlSubsurface, sign_there: bool, high: bool,
-}
-impl Drop for Screen { fn drop(&mut self) { self.port.destroy(); self.card_sub.destroy(); self.card.destroy(); self.sign_sub.destroy(); self.sign.destroy(); self.sub.destroy(); self.her.destroy(); } }
-
 #[derive(Clone, PartialEq, Eq)]
 enum Content { Bubble(Vec<(String, bool)>), Menu(Vec<Row>, Option<usize>), Note(String), Said(Vec<(String, bool)>), Kept(Vec<(String, bool)>) }
 type Drawn = (Content, (i32, i32), u32, bool);
 struct Menu { y: i32, lit: Option<usize>, until: Instant }
 
-struct Quiet;
-impl Dispatch2<WpViewporter, Win> for Quiet { fn event(&self, _: &mut Win, _: &WpViewporter, _: <WpViewporter as smithay_client_toolkit::reexports::client::Proxy>::Event, _: &Connection, _: &QueueHandle<Win>) {} }
-impl Dispatch2<WpViewport, Win> for Quiet { fn event(&self, _: &mut Win, _: &WpViewport, _: <WpViewport as smithay_client_toolkit::reexports::client::Proxy>::Event, _: &Connection, _: &QueueHandle<Win>) {} }
-
 struct Peer { own: bool, reply: SyncSender<String>, wants: Option<(bool, bool)>, told: Option<Now> }
 
 struct Win {
-    registry: RegistryState, outputs: OutputState, seats: SeatState, compositor: CompositorState, subcompositor: SubcompositorState, layers: LayerShell, viewporter: WpViewporter, shm: Shm, pool: SlotPool,
-    qh: QueueHandle<Win>, screens: Vec<Screen>, pointer: Option<wl_pointer::WlPointer>,
+    sys: sys::Sys,
     settings: Settings, path: Option<PathBuf>, art: Art,
     pet: Pet, peers: HashMap<u64, Peer>, freebuff: SyncSender<Said>,
     voice: Voice, files: voice::Files, missing: Option<&'static str>, gave: bool, speaking: Option<u64>, approvals: HashSet<u64>, mouths: u64,
@@ -154,46 +127,36 @@ struct Win {
     wish: Option<String>,
     linked: bool, quit: bool,
     card: Option<(Drawn, Card)>, letters: Option<Letters>, menu: Option<Menu>,
-    sign: Option<(((bool, String), (i32, i32), u32, bool), Card)>, listen: listen::Listen, clip: clip::Clip,
-    dark: bool, calm: bool, asked: Option<Instant>, looks: channel::Sender<(bool, bool)>,
-    picture: Vec<u8>, scale: u32, outline: Vec<Rect>,
+    sign: Option<(((bool, String), (i32, i32), u32, bool), Card)>, listen: listen::Listen,
+    dark: bool, calm: bool, asked: Option<Instant>, looks: sys::Tx<(bool, bool)>,
+    picture: Vec<u8>, scale: u32, sized: (i32, i32), outline: Vec<Rect>,
     drag: Option<((i32, i32), Option<(i32, i32)>)>,
     stirred: Instant, drawn: Instant,
     waiting: bool, dirty: bool, failed: Option<String>,
 }
 
 impl Win {
-    fn monitor(&self, s: &Screen) -> Option<Rect> {
-        let info = self.outputs.info(&s.output)?;
-        let (w, h) = info.logical_size.or(s.size.map(|(w, h)| (w as i32, h as i32)))?;
-        let (x, y) = info.logical_position.unwrap_or(info.location);
-        (w > 0 && h > 0).then_some(Rect { x, y, w, h })
-    }
-    fn size(&self) -> (i32, i32) { Art::size(self.settings.figure, self.settings.size) }
+    fn size(&self) -> (i32, i32) { Art::size(self.settings.figure, self.tall()) }
     fn monitors(&self) -> Vec<(String, Rect)> {
-        let mut all: Vec<_> = self.screens.iter().filter(|s| s.size.is_some()).filter_map(|s| Some((self.outputs.info(&s.output)?.name.unwrap_or_default(), self.monitor(s)?))).collect();
+        let mut all: Vec<_> = self.screens().into_iter().filter(|m| m.up).map(|m| (m.name, m.at)).collect();
         all.sort_by_key(|m| (m.1.x, m.1.y));
         all
     }
     fn place(&self) -> Option<(i32, i32)> {
-        let monitors: Vec<Rect> = self.screens.iter().filter(|s| s.size.is_some()).filter_map(|s| self.monitor(s)).collect();
-        let size = self.size();
+        let (all, size) = (self.screens(), self.size());
+        let areas: Vec<Rect> = all.iter().filter(|m| m.up).map(|m| m.at).collect();
+        let monitors: Vec<Rect> = all.iter().filter(|m| m.up).map(|m| if self.settings.figure.half() { m.at } else { m.full }).collect();
         let kept = self.settings.place.map(|feet| (feet.0.saturating_sub(size.0 / 2), feet.1.saturating_sub(size.1)));
-        let place = kept.or_else(|| home(size, &monitors))?;
+        let place = kept.or_else(|| home(size, &areas))?;
         if !self.settings.figure.half() { return Some(settle(place, size, &monitors)); }
         Some(stand((place.0.saturating_add(size.0 / 2), place.1.saturating_add(size.1 - 1)), size, &monitors))
     }
     fn hers(&self, place: (i32, i32)) -> Rect { let (w, h) = self.size(); Rect { x: place.0, y: place.1, w, h } }
-    fn finest(&self, place: (i32, i32)) -> u32 {
-        let hers = self.hers(place);
-        self.screens.iter().filter(|s| self.monitor(s).is_some_and(|m| hers.meet(m).is_some()))
-            .filter_map(|s| self.outputs.info(&s.output)).map(|i| i.scale_factor.clamp(1, 3) as u32).max().unwrap_or(1)
-    }
     fn due(&self) -> Option<Duration> {
         let now = Instant::now();
         let draw = self.place().filter(|_| !self.waiting).and_then(|place| {
-            if self.settings.hidden { return self.dirty.then_some(Duration::ZERO); }
-            if self.dirty || self.scale != self.finest(place) { return Some(Duration::ZERO); }
+            if self.unseen() { return self.dirty.then_some(Duration::ZERO); }
+            if self.dirty || self.scale != self.finest(place) || self.sized != self.size() { return Some(Duration::ZERO); }
             self.art.due(self.drawn.elapsed(), self.stirred.elapsed() < AWAKE)
         });
         let pet = self.pet.next(now).map(|at| at.saturating_duration_since(now));
@@ -216,16 +179,16 @@ impl Win {
         self.write_card();
         self.write_sign();
         let Some(place) = self.place().filter(|_| !self.waiting) else { return };
-        if self.settings.hidden {
+        if self.unseen() {
             if std::mem::take(&mut self.dirty) && let Err(why) = self.present(place) { self.failed = Some(why); }
             return;
         }
         let (scale, awake) = (self.finest(place), self.stirred.elapsed() < AWAKE);
-        if scale != self.scale || self.art.due(self.drawn.elapsed(), awake) == Some(Duration::ZERO) {
+        if scale != self.scale || self.sized != self.size() || self.art.due(self.drawn.elapsed(), awake) == Some(Duration::ZERO) {
             let ((w, h), since) = (self.size(), self.drawn.elapsed());
             self.drawn = Instant::now();
-            match self.art.draw((w as u32 * scale, h as u32 * scale), scale, since, awake) {
-                Ok(picture) => (self.picture, self.scale, self.dirty) = (picture, scale, true),
+            match self.art.draw((w as u32 * scale, h as u32 * scale), self.sharpness(scale), since, awake) {
+                Ok(picture) => (self.picture, self.scale, self.sized, self.dirty) = (picture, scale, (w, h), true),
                 Err(why) => { self.failed = Some(why); return; }
             }
             self.outline = outline(&self.picture, (w as u32 * scale) as usize, scale as usize);
@@ -322,7 +285,7 @@ impl Win {
     fn look(&mut self, (dark, calm): (bool, bool)) {
         self.dark = dark;
         if calm == self.calm { return; }
-        match Art::new(self.settings.figure, calm) {
+        match sys::art(self.settings.figure, calm) {
             Ok(mut art) => {
                 art.show(self.showing);
                 if let Some((_, pose)) = &self.posed { art.hold(pose); }
@@ -354,12 +317,14 @@ impl Win {
         let figure = |label, figure| row(label, Some(self.settings.figure == figure), Action::Figure(figure));
         let mut rows: Vec<Row> = self.speaking.map(|_| row("Quiet", None, Action::Quiet)).into_iter().collect();
         rows.extend([head("Figure"), figure("Puppet", Figure::Puppet), figure("Chibi", Figure::Chibi)]);
-        rows.extend([row("Hide", None, Action::Hide), row("Settings", None, Action::Settings), row("Quit", None, Action::Quit)]);
+        rows.push(row("Hide", None, Action::Hide));
+        rows.push(row("Settings", None, Action::Settings));
+        rows.push(row("Quit", None, Action::Quit));
         rows
     }
     fn write_card(&mut self) {
         let wanted = self.content().zip(self.hers_monitor()).map(|(content, on)| {
-            let scale = self.screens.iter().find(|s| self.monitor(s) == Some(on)).and_then(|s| self.outputs.info(&s.output)).map_or(1, |i| i.scale_factor.clamp(1, 3) as u32);
+            let scale = self.scale_of(on);
             (content, (on.w - 8, on.h - 8), scale, self.dark)
         });
         if self.card.as_ref().map(|c| &c.0) == wanted.as_ref() { return; }
@@ -367,26 +332,26 @@ impl Win {
         self.card = wanted.map(|drawn| {
             let letters = self.letters.get_or_insert_with(Letters::new);
             let (content, max, scale, dark) = &drawn;
-            let card = match content {
-                Content::Bubble(parts) | Content::Said(parts) => letters.bubble(&borrowed(parts), *max, *scale, *dark, None),
-                Content::Kept(parts) => letters.bubble(&borrowed(parts), *max, *scale, *dark, Some(("Copy", Action::Copy))),
-                Content::Note(note) => letters.bubble(&[(note, false)], *max, *scale, *dark, None),
-                Content::Menu(rows, lit) => letters.menu(rows, *lit, *max, *scale, *dark),
-            };
+            let card = sys::fitted(*max, *scale, |max, scale| match content {
+                Content::Bubble(parts) | Content::Said(parts) => letters.bubble(&borrowed(parts), max, scale, *dark, None),
+                Content::Kept(parts) => letters.bubble(&borrowed(parts), max, scale, *dark, Some(("Copy", Action::Copy))),
+                Content::Note(note) => letters.bubble(&[(note, false)], max, scale, *dark, None),
+                Content::Menu(rows, lit) => letters.menu(rows, *lit, max, scale, *dark),
+            });
             (drawn, card)
         });
         self.dirty = true;
     }
     fn write_sign(&mut self) {
         let wanted = self.sign_says().zip(self.hers_monitor()).map(|(says, on)| {
-            let scale = self.screens.iter().find(|s| self.monitor(s) == Some(on)).and_then(|s| self.outputs.info(&s.output)).map_or(1, |i| i.scale_factor.clamp(1, 3) as u32);
+            let scale = self.scale_of(on);
             (says, (on.w - 8, on.h - 8), scale, self.dark)
         });
         if self.sign.as_ref().map(|c| &c.0) == wanted.as_ref() { return; }
         self.sign = wanted.map(|drawn| {
             let letters = self.letters.get_or_insert_with(Letters::new);
             let ((listening, name), max, scale, dark) = &drawn;
-            let card = letters.sign(*listening, name, *max, *scale, *dark);
+            let card = sys::fitted(*max, *scale, |max, scale| letters.sign(*listening, name, max, scale, *dark));
             (drawn, card)
         });
         self.dirty = true;
@@ -452,7 +417,7 @@ impl Win {
             self.settings.place = Some((along(feet.0, from.x, from.w, to.x, to.w), along(feet.1, from.y, from.h, to.y, to.h)));
         }
         if let Some(figure) = change.figure && figure != self.settings.figure {
-            let mut art = Art::new(figure, self.calm).map_err(|why| { eprintln!("petrunner: {why}"); "that figure cannot be drawn here" })?;
+            let mut art = sys::art(figure, self.calm).map_err(|why| { eprintln!("petrunner: {why}"); "that figure cannot be drawn here" })?;
             art.show(self.showing);
             (self.art, self.settings.figure, self.posed) = (art, figure, None);
         }
@@ -543,104 +508,54 @@ impl Win {
         }
         self.follow();
     }
-    fn present(&mut self, place: (i32, i32)) -> Result<(), String> {
-        let (hers, scale) = (self.hers(place), self.scale.max(1) as i32);
-        let (w, h) = (hers.w * scale, hers.h * scale);
-        let ((card, sign), dip) = ((self.card_area(), self.sign_area()), self.dip());
-        let high = self.sign_says().is_some_and(|sign| sign.0);
-        for i in 0..self.screens.len() {
-            let Some(monitor) = self.monitor(&self.screens[i]).filter(|_| self.screens[i].size.is_some()) else { continue };
-            let s = &mut self.screens[i];
-            let local = (place.0 - monitor.x, place.1 - monitor.y);
-            let part = hers.meet(monitor).filter(|_| !self.settings.hidden && (!self.settings.figure.half() || monitor.y + monitor.h <= hers.y + hers.h));
-            let card = card.filter(|c| c.1 == monitor).zip(self.card.as_ref()).map(|((area, _), (drawn, card))| (area, card, drawn.2 as i32));
-            let sign = sign.filter(|c| c.1 == monitor).zip(self.sign.as_ref()).map(|((area, _), (drawn, card))| (area, card, drawn.2 as i32));
-            if high == s.high && part.is_none() && !s.there && card.is_none() && !s.card_there && sign.is_none() && !s.sign_there { continue; }
-            if let Some(part) = part {
-                let (buffer, canvas) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888).map_err(|e| format!("no memory for her picture: {e}"))?;
-                canvas.fill(0);
-                let (left, wide) = (((part.x - hers.x) * scale) as usize * 4, (part.w * scale) as usize * 4);
-                let solid = self.settings.see_through;
-                for row in (part.y - hers.y) * scale..(part.y - hers.y + part.h) * scale {
-                    let from = (row * w) as usize * 4 + left;
-                    canvas[from..from + wide].copy_from_slice(&self.picture[from..from + wide]);
-                    if solid < 100 { for byte in &mut canvas[from..from + wide] { *byte = (*byte as u32 * solid / 100) as u8; } }
-                }
-                s.sub.set_position(local.0, local.1 + dip);
-                s.her.set_buffer_scale(scale);
-                buffer.attach_to(&s.her).map_err(|e| format!("her picture: {e}"))?;
-                s.her.damage_buffer(0, 0, w, h);
-                s.her.frame(&self.qh, FrameCallbackData(s.her.clone()));
-                s.her.commit();
-                self.waiting = true;
-            } else if s.there {
-                s.her.attach(None, 0, 0);
-                s.her.commit();
-            }
-            s.there = part.is_some();
-            let screen = Rect { x: 0, y: 0, w: monitor.w, h: monitor.h };
-            let mut region: Vec<Rect> = self.outline.iter().filter(|_| s.there).filter_map(|r| Rect { x: r.x + local.0, y: r.y + local.1, ..*r }.meet(screen)).collect();
-            let at = |area: Rect| (area.x - monitor.x, area.y - monitor.y);
-            if let Some((area, card, scale)) = card {
-                put(&mut self.pool, &s.card, &s.card_sub, at(area), card, scale)?;
-                s.card.commit();
-                let (round, at) = (draw::RADIUS, at(area));
-                region.extend([Rect { x: at.0 + round, y: at.1, w: area.w - 2 * round, h: area.h }, Rect { x: at.0, y: at.1 + round, w: area.w, h: area.h - 2 * round }].iter().filter_map(|r| r.meet(screen)));
-                s.card_there = true;
-            } else if std::mem::take(&mut s.card_there) {
-                s.card.attach(None, 0, 0);
-                s.card.commit();
-            }
-            if let Some((area, card, scale)) = sign {
-                put(&mut self.pool, &s.sign, &s.sign_sub, at(area), card, scale)?;
-                if std::mem::take(&mut self.listen.ask) { s.sign.frame(&self.qh, FrameCallbackData(s.sign.clone())); }
-                s.sign.commit();
-                let at = at(area);
-                region.extend(Rect { x: at.0, y: at.1, w: area.w, h: area.h }.meet(screen));
-                s.sign_there = true;
-            } else if std::mem::take(&mut s.sign_there) {
-                s.sign.attach(None, 0, 0);
-                s.sign.commit();
-            }
-            if region != s.region {
-                let takes = Region::new(&self.compositor).map_err(|e| e.to_string())?;
-                for r in &region { takes.add(r.x, r.y, r.w, r.h); }
-                s.whole.set_input_region(Some(takes.wl_region()));
-                s.region = region;
-            }
-            if high != s.high && let SurfaceKind::Wlr(layer) = s.whole.kind() && layer.version() >= 2 {
-                s.whole.set_layer(if high { Layer::Overlay } else { Layer::Top });
-                s.high = high;
-            }
-            s.whole.commit();
+    fn scale_of(&self, on: Rect) -> u32 { self.screens().into_iter().find(|m| m.at == on).map_or(sys::PLAIN, |m| m.scale) }
+    fn unseen(&self) -> bool { self.settings.hidden || self.covered() }
+    fn button_down(&mut self, button: Button, at: (i32, i32)) {
+        self.stirred = Instant::now();
+        if self.card_area().is_some_and(|(card, _)| card.holds(at)) {
+            if button == Button::Left && let Some((_, action)) = self.row_at(at) { self.choose(action); }
+            else if self.menu.is_none() { self.close_card(); }
+        } else if self.sign_area().is_some_and(|(sign, _)| sign.holds(at)) {
+            if button == Button::Left { let _ = self.talk(None, true); }
+        } else if button == Button::Left {
+            self.menu = None;
+            self.drag = self.place().map(|p| {
+                let size = self.size();
+                ((at.0 - p.0 - size.0 / 2, at.1 - p.1 - size.1), self.settings.place)
+            });
+        } else if button == Button::Right {
+            self.menu = self.menu.is_none().then_some(Menu { y: at.1, lit: None, until: self.stirred + OPEN });
         }
-        Ok(())
     }
-    fn add(&mut self, output: wl_output::WlOutput) -> Result<(), String> {
-        let nothing = Region::new(&self.compositor).map_err(|e| e.to_string())?;
-        let surface = self.compositor.create_surface(&self.qh);
-        let whole = self.layers.create_layer_surface(&self.qh, surface, Layer::Top, Some("petrunner"), Some(&output));
-        whole.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        whole.set_exclusive_zone(-1);
-        whole.set_keyboard_interactivity(KeyboardInteractivity::None);
-        whole.set_input_region(Some(nothing.wl_region()));
-        let port = self.viewporter.get_viewport(whole.wl_surface(), &self.qh, Quiet);
-        let (sub, her) = self.subcompositor.create_subsurface(whole.wl_surface().clone(), &self.qh);
-        her.set_input_region(Some(nothing.wl_region()));
-        let (sign_sub, sign) = self.subcompositor.create_subsurface(whole.wl_surface().clone(), &self.qh);
-        sign.set_input_region(Some(nothing.wl_region()));
-        let (card_sub, card) = self.subcompositor.create_subsurface(whole.wl_surface().clone(), &self.qh);
-        card.set_input_region(Some(nothing.wl_region()));
-        whole.commit();
-        self.screens.push(Screen { output, whole, port, her, sub, size: None, clear: None, region: vec![], there: false, card, card_sub, card_there: false, sign, sign_sub, sign_there: false, high: false });
-        Ok(())
+    #[cfg_attr(windows, allow(dead_code))]
+    fn entered(&mut self) {
+        self.stirred = Instant::now();
+        if let Some(menu) = &mut self.menu { menu.until = self.stirred + OPEN; }
     }
-    fn gone(&mut self, which: impl Fn(&Screen) -> bool) {
-        if self.screens.iter().any(|s| which(s) && s.sign_there) { self.stopped(); }
-        self.screens.retain(|s| !which(s));
+    fn moved(&mut self, at: (i32, i32)) {
+        self.stirred = Instant::now();
+        if let (Some((hold, _)), Some(was)) = (self.drag, self.place()) {
+            let half = self.settings.figure.half();
+            let monitors: Vec<Rect> = self.screens().into_iter().map(|m| if half { m.at } else { m.full }).collect();
+            let size = self.size();
+            let corner = (at.0 - hold.0 - size.0 / 2, at.1 - hold.1 - size.1);
+            let to = if half { stand((corner.0 + size.0 / 2, at.1), size, &monitors) } else { settle(corner, size, &monitors) };
+            if to != was { (self.settings.place, self.dirty) = (Some((to.0 + size.0 / 2, to.1 + size.1)), true); }
+        } else if self.menu.is_some() {
+            let lit = self.row_at(at).map(|r| r.0);
+            if let Some(menu) = &mut self.menu { (menu.lit, menu.until) = (lit, self.stirred + OPEN); }
+        }
+    }
+    fn released(&mut self) {
+        self.stirred = Instant::now();
+        self.sign_up(true);
         self.drop_her();
-        (self.card, self.sign) = (None, None);
-        (self.waiting, self.dirty) = (false, true);
+    }
+    fn left(&mut self) {
+        self.stirred = Instant::now();
+        self.sign_up(false);
+        self.drop_her();
+        if let Some(menu) = &mut self.menu { (menu.lit, menu.until) = (None, self.stirred + LEFT); }
     }
     fn drop_her(&mut self) {
         let Some((_, before)) = self.drag.take() else { return };
@@ -648,186 +563,30 @@ impl Win {
     }
 }
 
-impl PointerHandler for Win {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
-        for event in events {
-            let Some(monitor) = self.screens.iter().find(|s| s.whole.wl_surface() == &event.surface).and_then(|s| self.monitor(s)) else { continue };
-            let at = (monitor.x + event.position.0.round() as i32, monitor.y + event.position.1.round() as i32);
-            self.stirred = Instant::now();
-            let now = self.stirred;
-            let on_card = self.card_area().is_some_and(|(card, _)| card.holds(at));
-            let on_sign = self.sign_area().is_some_and(|(sign, _)| sign.holds(at));
-            match event.kind {
-                PointerEventKind::Press { button, .. } => if on_card {
-                    if button == BTN_LEFT && let Some((_, action)) = self.row_at(at) { self.choose(action); }
-                    else if self.menu.is_none() { self.close_card(); }
-                } else if on_sign {
-                    if button == BTN_LEFT { let _ = self.talk(None, true); }
-                } else if button == BTN_LEFT {
-                    self.menu = None;
-                    self.drag = self.place().map(|p| ((at.0 - p.0, at.1 - p.1), self.settings.place));
-                } else if button == BTN_RIGHT {
-                    self.menu = self.menu.is_none().then_some(Menu { y: at.1, lit: None, until: now + OPEN });
-                },
-                PointerEventKind::Enter { .. } => if let Some(menu) = &mut self.menu { menu.until = now + OPEN; },
-                PointerEventKind::Motion { .. } => if let (Some((hold, _)), Some(was)) = (self.drag, self.place()) {
-                    let monitors: Vec<Rect> = self.screens.iter().filter_map(|s| self.monitor(s)).collect();
-                    let size = self.size();
-                    let corner = (at.0 - hold.0, at.1 - hold.1);
-                    let to = if self.settings.figure.half() { stand((corner.0 + size.0 / 2, at.1), size, &monitors) } else { settle(corner, size, &monitors) };
-                    if to != was { (self.settings.place, self.dirty) = (Some((to.0 + size.0 / 2, to.1 + size.1)), true); }
-                } else if self.menu.is_some() {
-                    let lit = self.row_at(at).map(|r| r.0);
-                    if let Some(menu) = &mut self.menu { (menu.lit, menu.until) = (lit, now + OPEN); }
-                },
-                PointerEventKind::Release { button: BTN_LEFT, .. } => { self.sign_up(true); self.drop_her(); }
-                PointerEventKind::Leave { .. } => {
-                    self.sign_up(false);
-                    self.drop_her();
-                    if let Some(menu) = &mut self.menu { (menu.lit, menu.until) = (None, now + LEFT); }
-                }
-                _ => {}
-            }
+impl Win {
+    fn new(sys: sys::Sys, settings: Settings, path: Option<PathBuf>, art: Art, freebuff: SyncSender<Said>, voice: Voice, files: voice::Files, listen: listen::Listen, looks: sys::Tx<(bool, bool)>, linked: bool, wish: Option<String>) -> Win {
+        Win {
+            sys, settings, path, art, freebuff, voice, files, listen, looks, linked, wish,
+            pet: Pet::new(Instant::now()), peers: HashMap::new(), missing: None, gave: false, speaking: None, approvals: HashSet::new(), mouths: 0, showing: State::Idle, posed: None, quit: false,
+            card: None, letters: None, menu: None, sign: None, dark: false, calm: false, asked: None,
+            picture: vec![], scale: 0, sized: (0, 0), outline: vec![], drag: None, stirred: Instant::now(), drawn: Instant::now(), waiting: false, dirty: false, failed: None,
         }
     }
-}
-impl CompositorHandler for Win {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
-        if self.screens.iter().any(|s| &s.sign == surface) { self.sign_seen(); } else { self.waiting = false; }
-    }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-}
-impl OutputHandler for Win {
-    fn output_state(&mut self) -> &mut OutputState { &mut self.outputs }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) { if let Err(e) = self.add(output) { self.failed = Some(e); } }
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) { (self.waiting, self.dirty) = (false, true); }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) { self.gone(|s| s.output == output); }
-}
-impl LayerShellHandler for Win {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) { self.gone(|s| &s.whole == layer); }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
-        let Some(s) = self.screens.iter_mut().find(|s| &s.whole == layer) else { return };
-        let (w, h) = configure.new_size;
-        if w == 0 || h == 0 { return; }
-        s.size = Some((w, h));
-        s.port.set_destination(w as i32, h as i32);
-        if s.clear.is_none() {
-            match self.pool.create_buffer(1, 1, 4, wl_shm::Format::Argb8888) {
-                Ok((buffer, pixel)) => {
-                    pixel.fill(0);
-                    if buffer.attach_to(s.whole.wl_surface()).is_ok() { s.whole.wl_surface().damage_buffer(0, 0, 1, 1); s.clear = Some(buffer); }
-                }
-                Err(e) => self.failed = Some(format!("no memory for her window: {e}")),
-            }
-        }
-        s.whole.commit();
-        (self.waiting, self.dirty) = (false, true);
+    fn begin(&mut self, switched: bool) {
+        self.ask_desktop();
+        self.missing = self.files.missing();
+        if self.settings.voice { self.switch_voice_on(switched); }
     }
 }
-impl SeatHandler for Win {
-    fn seat_state(&mut self) -> &mut SeatState { &mut self.seats }
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
-        if capability == Capability::Pointer && self.pointer.is_none() { self.pointer = self.seats.get_pointer(qh, &seat).ok(); }
-    }
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
-        if capability == Capability::Pointer && let Some(pointer) = self.pointer.take() { pointer.release(); self.sign_up(false); self.drop_her(); }
-    }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-}
-impl ShmHandler for Win { fn shm_state(&mut self) -> &mut Shm { &mut self.shm } }
-impl ProvidesRegistryState for Win {
-    fn registry(&mut self) -> &mut RegistryState { &mut self.registry }
-    registry_handlers![OutputState, SeatState];
-}
-delegate_registry!(Win);
-delegate_dispatch2!(Win);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Button { Left, Right, Other }
 
 fn borrowed(parts: &[(String, bool)]) -> Vec<(&str, bool)> { parts.iter().map(|p| (p.0.as_str(), p.1)).collect() }
-
-fn put(pool: &mut SlotPool, surface: &wl_surface::WlSurface, sub: &WlSubsurface, at: (i32, i32), card: &Card, scale: i32) -> Result<(), String> {
-    let (w, h) = (card.w * scale, card.h * scale);
-    let (buffer, canvas) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888).map_err(|e| format!("no memory for her card: {e}"))?;
-    canvas[..card.pixels.len()].copy_from_slice(&card.pixels);
-    sub.set_position(at.0, at.1);
-    surface.set_buffer_scale(scale);
-    buffer.attach_to(surface).map_err(|e| format!("her card: {e}"))?;
-    surface.damage_buffer(0, 0, w, h);
-    Ok(())
-}
 
 fn open_settings() -> Result<(), String> {
     let mut child = link::settings_window().and_then(|exe| std::process::Command::new(exe).stdin(std::process::Stdio::null()).spawn()).map_err(|_| link::NO_WINDOW.to_string())?;
     let _ = std::thread::Builder::new().name("settings".into()).spawn(move || child.wait());
-    Ok(())
-}
-
-pub fn run(settings: Settings, path: Option<PathBuf>, door: Door, linked: bool, wish: Option<String>, switched: bool) -> Result<(), String> {
-    fn words(what: &str) -> impl Fn(&dyn std::fmt::Display) -> String + '_ { move |e| format!("{what}: {e}") }
-    let connection = Connection::connect_to_env().map_err(|e| words("no Wayland desktop")(&e))?;
-    let (globals, queue) = registry_queue_init::<Win>(&connection).map_err(|e| words("Wayland")(&e))?;
-    let qh = queue.handle();
-    let compositor = CompositorState::bind(&globals, &qh).map_err(|e| words("wl_compositor")(&e))?;
-    let layers = LayerShell::bind(&globals, &qh).map_err(|e| words("this desktop has no layer shell (GNOME and X11 are not supported yet)")(&e))?;
-    let subcompositor = SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &qh).map_err(|e| words("wl_subcompositor")(&e))?;
-    let viewporter: WpViewporter = globals.bind(&qh, 1..=1, Quiet).map_err(|e| words("wp_viewporter")(&e))?;
-    let shm = Shm::bind(&globals, &qh).map_err(|e| words("wl_shm")(&e))?;
-    let pool = SlotPool::new(4096, &shm).map_err(|e| words("shared memory")(&e))?;
-    let art = Art::new(settings.figure, false)?;
-    let (looks, looked) = channel::channel();
-    let (heard, hears) = channel::sync_channel(256);
-    let into = heard.clone();
-    let freebuff = freebuff::start(crate::config_folder().map(|folder| freebuff::marker(&folder)), move |event| into.send(event).is_ok());
-    let (told, tells) = channel::channel();
-    let (mics, mic_tells) = channel::channel();
-    let files = voice::Files::find();
-    let (listen, clip) = (listen::Listen::new(files.clone(), mics), clip::Clip::new(&globals, &qh));
-    let voice = Voice::start(files.clone(), voice::WAIT, voice::IDLE, settings.volume, move |heard| { let _ = told.send(heard); });
-    let mut win = Win {
-        registry: RegistryState::new(&globals), outputs: OutputState::new(&globals, &qh), seats: SeatState::new(&globals, &qh),
-        compositor, subcompositor, layers, viewporter, shm, pool, qh: qh.clone(), screens: vec![], pointer: None, settings, path, art,
-        pet: Pet::new(Instant::now()), peers: HashMap::new(), freebuff, voice, files, missing: None, gave: false, speaking: None, approvals: HashSet::new(), mouths: 0, showing: State::Idle, posed: None, wish, linked, quit: false,
-        card: None, letters: None, menu: None, sign: None, listen, clip, dark: false, calm: false, asked: None, looks,
-        picture: vec![], scale: 0, outline: vec![], drag: None, stirred: Instant::now(), drawn: Instant::now(), waiting: false, dirty: false, failed: None,
-    };
-    let mut events: EventLoop<Win> = EventLoop::try_new().map_err(|e| words("events")(&e))?;
-    WaylandSource::new(connection, queue).insert(events.handle()).map_err(|e| words("events")(&e))?;
-    on_term(&events)?;
-    events.handle().insert_source(hears, |event, _, win: &mut Win| if let channel::Event::Msg(event) = event { win.door(event) }).map_err(|e| words("events")(&e.error))?;
-    door.serve(move |event| heard.send(event).is_ok())?;
-    events.handle().insert_source(looked, |answer, _, win: &mut Win| if let channel::Event::Msg(answer) = answer { win.look(answer) }).map_err(|e| words("events")(&e.error))?;
-    events.handle().insert_source(tells, |heard, _, win: &mut Win| if let channel::Event::Msg(heard) = heard { win.heard(heard) }).map_err(|e| words("events")(&e.error))?;
-    events.handle().insert_source(mic_tells, |told, _, win: &mut Win| if let channel::Event::Msg(told) = told { win.mic_told(told) }).map_err(|e| words("events")(&e.error))?;
-    win.ask_desktop();
-    win.missing = win.files.missing();
-    if win.settings.voice { win.switch_voice_on(switched); }
-    let mut ran = Ok(());
-    while !win.quit && ran.is_ok() {
-        ran = events.dispatch(win.due(), &mut win).map_err(|e| words("the desktop is gone")(&e));
-        if ran.is_ok() {
-            win.tick();
-            ran = win.failed.take().map_or(Ok(()), Err);
-        }
-    }
-    win.farewell();
-    ran
-}
-
-fn on_term(events: &EventLoop<Win>) -> Result<(), String> {
-    static HEARD: AtomicI32 = AtomicI32::new(-1);
-    extern "C" fn told(_: libc::c_int) {
-        unsafe {
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            libc::write(HEARD.load(SeqCst), [1u8].as_ptr().cast(), 1);
-        }
-    }
-    let (hears, tells) = UnixStream::pair().map_err(|e| format!("signals: {e}"))?;
-    HEARD.store(tells.into_raw_fd(), SeqCst);
-    events.handle().insert_source(Generic::new(hears, Interest::READ, Mode::Level), |_, _, win: &mut Win| { win.quit = true; Ok(PostAction::Remove) }).map_err(|e| format!("signals: {}", e.error))?;
-    unsafe { libc::signal(libc::SIGTERM, told as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     Ok(())
 }
 

@@ -1114,6 +1114,7 @@ checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -4007,28 +4008,37 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "petrunner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "cpal",
  "data-encoding",
+ "dispatch2",
  "futures",
  "image-webp",
  "libc",
  "nr-her",
  "nr-rules",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "pulseaudio",
  "serde",
  "serde_json",
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wgpu",
+ "windows-sys 0.61.2",
  "zbus 5.19.0",
 ]
 
 [[package]]
 name = "petrunner-window"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "gpui",
@@ -4037,6 +4047,7 @@ dependencies = [
  "image",
  "petrunner",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

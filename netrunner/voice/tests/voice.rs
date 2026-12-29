@@ -1,6 +1,8 @@
 use nr_voice::{Ear, Error, Light, Speech, Voice};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -239,6 +241,7 @@ fn the_program_answers_json_lines_until_its_input_ends() {
     assert!(!said.contains("build is ready") && !said.contains("sorry"), "{said}");
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "needs the models"]
 fn the_program_ends_when_its_parent_dies() {
@@ -249,7 +252,10 @@ fn the_program_ends_when_its_parent_dies() {
     assert_eq!(output.next().unwrap().unwrap(), r#"{"ready":true}"#);
     shell.kill().unwrap();
     shell.wait().unwrap();
+    #[cfg(target_os = "linux")]
     let gone = || std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "));
+    #[cfg(not(target_os = "linux"))]
+    let gone = || !Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
     for _ in 0..50 {
         if gone() {
             return;
@@ -258,6 +264,56 @@ fn the_program_ends_when_its_parent_dies() {
     }
     let _ = Command::new("kill").arg(pid.to_string()).status();
     panic!("still running 5 seconds after its parent");
+}
+
+#[test]
+#[ignore = "needs the models"]
+fn the_program_hears_the_sample_of_the_ear() {
+    let wav = std::fs::read(models().join(EAR).join("test_wavs/0.wav")).unwrap();
+    assert_eq!((&wav[20..24], &wav[24..28]), (&[1, 0, 1, 0][..], &16_000u32.to_le_bytes()[..]));
+    let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    let pcm: Vec<u8> = wav[data..].as_chunks::<2>().0.iter().flat_map(|b| (f32::from(i16::from_le_bytes(*b)) / 32768.0).to_le_bytes()).collect();
+    let mut child = Command::new(PROGRAM).arg(models()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = move || serde_json::from_str::<Value>(&output.next().unwrap().unwrap()).unwrap();
+    assert_eq!(next(), json!({"ready": true}));
+    writeln!(input, "{}", json!({"id": 1, "op": "hear", "pcm": data_encoding::BASE64.encode(&pcm)})).unwrap();
+    let heard = next();
+    println!("heard: {heard}");
+    assert!(words(heard["text"].as_str().unwrap()).split(' ').count() > 5, "{heard}");
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "started by the test below"]
+fn be_a_parent() {
+    if std::env::var_os("NR_BE_A_PARENT").is_some() {
+        Command::new(PROGRAM).arg(models()).stdin(Stdio::inherit()).stdout(Stdio::inherit()).status().unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs the models"]
+fn the_program_ends_when_its_parent_is_killed() {
+    let mut parent = Command::new(std::env::current_exe().unwrap()).args(["be_a_parent", "--exact", "--ignored", "--nocapture"]).env("NR_BE_A_PARENT", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let _input = parent.stdin.take().unwrap();
+    let mut output = BufReader::new(parent.stdout.take().unwrap()).lines();
+    let (ready, is_ready) = channel();
+    let (closed, closes) = channel();
+    std::thread::spawn(move || {
+        assert!(output.any(|line| line.unwrap().ends_with(r#"{"ready":true}"#)));
+        ready.send(()).unwrap();
+        output.for_each(drop);
+        closed.send(()).unwrap();
+    });
+    is_ready.recv_timeout(Duration::from_secs(120)).expect("the program to be ready");
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    closes.recv_timeout(Duration::from_secs(5)).expect("still running 5 seconds after its parent");
 }
 
 fn cancelled_after(speech: &Speech, voice: Voice, text: &str, after: Duration) -> Duration {

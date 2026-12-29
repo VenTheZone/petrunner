@@ -15,6 +15,9 @@ light_mb=(129 146)
 voice4_mb=(921 993)
 
 die() { echo "$1" >&2; exit 1; }
+mac=
+[ "$(uname -s)" != Darwin ] || mac=1
+if [ -n "$mac" ]; then sum=(shasum -a 256); else sum=(sha256sum); fi
 yes= voice4=
 for arg; do
   case $arg in
@@ -27,6 +30,7 @@ data=${XDG_DATA_HOME:-}
 [[ $data == /* ]] || data=${HOME:?}/.local/share
 base=$data/netrunner
 
+if [ -n "$voice4" ] && [ -n "$mac" ]; then echo "Voice 4 is for Linux only."; voice4=; fi
 if [ -n "$voice4" ] && [ -z "$voice4_sha" ]; then echo "Voice 4 is not published yet."; voice4=; fi
 load=()
 for one in ears light ${voice4:+voice4}; do
@@ -42,7 +46,7 @@ done
 echo "This loads:"
 download=0 disk=0 largest=0
 for one in "${load[@]}"; do
-  declare -n mb=${one}_mb
+  eval "mb=(\"\${${one}_mb[@]}\")"
   download=$((download + mb[0])) disk=$((disk + mb[1]))
   ((mb[0] <= largest)) || largest=${mb[0]}
   size="${mb[0]} MB to download, ${mb[1]} MB on disk"
@@ -51,11 +55,10 @@ for one in "${load[@]}"; do
     light) printf '\n- Supertonic 3, the voice Light. %s.\n  By Supertone, licence OpenRAIL-M: it has rules of use, which hold for you too\n  (https://huggingface.co/Supertone/supertonic-3). From %s\n  into %s\n' "$size" "$light_url" "$base/speech/$light" ;;
     voice4) printf '\n- Voice 4. %s.\n  Model: Qwen3-TTS by the Qwen team (Apache-2.0). Engine: qwentts.cpp and ggml (MIT).\n  Voice samples: by VenTheZone, CC BY-NC-SA 4.0 (non-commercial).\n  Please do not use her voice to deceive anyone.\n  It needs a graphics card with Vulkan and about 1 GB of its memory.\n  From %s\n  into %s\n' "$size" "$voice4_url" "$base/voice4" ;;
   esac
-  unset -n mb
 done
 printf '\nTogether %s MB to download, %s MB on disk.\n' "$download" "$disk"
 
-need=(curl tar gzip sha256sum)
+need=(curl tar gzip "${sum[0]}")
 [[ " ${load[*]} " != *" ears "* && " ${load[*]} " != *" light "* ]] || need+=(bzip2)
 for tool in "${need[@]}"; do command -v "$tool" >/dev/null || die "Please install $tool first. Nothing was loaded."; done
 for one in "${load[@]}"; do
@@ -84,19 +87,22 @@ for one in "${load[@]}"; do
     light) name="Light" dir=$base/speech/$light inside=$light key=voice.bin ;;
     voice4) name="Voice 4" dir=$base/voice4 inside= key=libnr-voice4.so ;;
   esac
-  declare -n url=${one}_url sha=${one}_sha mb=${one}_mb
+  eval "url=\$${one}_url sha=\$${one}_sha mb=(\"\${${one}_mb[@]}\")"
   mkdir -p "${dir%/*}"
   new=$(mktemp -d "${dir%/*}/.new.XXXXXX")
   echo "Loading $name ..."
   curl -fL $progress --proto "=${url%%:*}" --proto-redir "=${url%%:*}" --max-filesize $(((mb[0] + 50) * 1000000)) \
     --speed-limit 1000 --speed-time 120 -o "$new/archive" "$url" || die "The download of $name failed. It was not installed."
-  echo "$sha  $new/archive" | sha256sum -c --status || die "The download of $name has the wrong SHA-256. It was not installed."
+  echo "$sha  $new/archive" | "${sum[@]}" -c --status || die "The download of $name has the wrong SHA-256. It was not installed."
   mkdir "$new/files"
   tar -xf "$new/archive" -C "$new/files" --no-same-owner && [ -f "$new/files/$inside/$key" ] || die "$name could not be unpacked. It was not installed."
-  mv -n -T "$new/files/$inside" "$dir" || true
+  if [ -n "$mac" ]; then
+    perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$new/files/${inside:-.}" "$dir" 2>/dev/null || true
+  else
+    mv -n -T "$new/files/$inside" "$dir" || true
+  fi
   [ -e "$dir" ] || die "$name could not be put into $dir."
   rm -rf "$new"
   new=
-  unset -n url sha mb
 done
 echo "Done. Switch her voice on in her settings window, or: petrunner voice on"

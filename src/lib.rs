@@ -1,6 +1,7 @@
 pub mod art;
 pub mod desktop;
 pub mod door;
+#[cfg_attr(not(target_os = "linux"), path = "freebuff_none.rs")]
 pub mod freebuff;
 pub mod link;
 pub mod pose;
@@ -56,9 +57,15 @@ impl Settings {
     }
 }
 
+#[cfg(unix)]
 pub fn config_folder() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     set("XDG_CONFIG_HOME").or_else(|| set("HOME").map(|home| home.join(".config"))).map(|folder| folder.join("petrunner"))
+}
+
+#[cfg(windows)]
+pub fn config_folder() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).map(|folder| folder.join("petrunner"))
 }
 
 pub const ABOUT: &str = concat!("Petrunner ", env!("CARGO_PKG_VERSION"), ". Fan-made, not from DeepSeek.

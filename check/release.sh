@@ -58,45 +58,8 @@ stage=/target/stage
 mkdir "$stage"
 cp /target/petrunner/release/{petrunner,petrunner-window} /target/netrunner/release/nr-voice "$stage"
 cp /src/petrunner/{LICENSE,README.md,get-voices.sh} "$stage"
-cp -r /target/voice/sherpa-onnx/licences "$stage"
 notice=/target/voice/sherpa-onnx/NOTICE
-for part in 'What nr-voice and' 'Qwen3-TTS 12Hz 0.6B Base' 'The five voice samples' 'In the program nr-voice' \
-  'In the engine of Voice 4' 'The C and C'; do
-  grep -q "^$part" "$notice" || { echo "NOTICE has no part '$part'" >&2; exit 1; }
-done
-awk '/^Qwen3-TTS 12Hz 0.6B Base/ || /^In the engine of Voice 4/ {skip = 1} /^In the program nr-voice/ || /^The C and C/ {skip = 0} !skip' "$notice" |
-  sed -e 's/^What nr-voice and the engine of Voice 4 hold, and what they are given/What nr-voice holds, and what it is given/' \
-    -e 's/in LICENSE at the top of the repository/in LICENSE/' \
-    -e 's/given out with either program/given out with it/' >"$stage/NOTICE"
-rm "$stage"/licences/{qwen3-tts,spirv-headers,vulkan-hpp}.txt
-cp /src/netrunner/art/LICENSE "$stage/licences/pictures.txt"
-cp /src/netrunner/window/fonts/OFL.txt "$stage/licences/fonts-OFL.txt"
-
-cd /src/petrunner
-meta=$(cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu)
-crates=$(cargo tree --locked -p petrunner -p petrunner-window -e normal,no-proc-macro --target x86_64-unknown-linux-gnu \
-  --prefix none -f '{p}' | awk 'NF {sub(/^v/, "", $2); print $1, $2}' | sort -u)
-{
-  echo "The licence texts of the Rust crates in petrunner and petrunner-window, and of nothing else. Rust's own standard"
-  echo "library is linked in too (MIT or Apache-2.0, https://github.com/rust-lang/rust)."
-  while read -r name version; do
-    IFS=$'\t' read -r manifest licence authors < <(jq -r --arg n "$name" --arg v "$version" \
-      '.packages[] | select(.name == $n and .version == $v) | [.manifest_path, .license // "see its files", (.authors | join(", ")) ] | @tsv' <<<"$meta")
-    [[ $manifest == /target/* ]] || continue
-    printf '\n==== %s-%s: %s, https://crates.io/crates/%s ====\n' "$name" "$version" "$licence" "$name"
-    mapfile -t files < <(find "${manifest%/*}" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) | sort)
-    if [ ${#files[@]} -gt 0 ]; then
-      for f in "${files[@]}"; do printf '\n-- %s\n' "${f##*/}"; cat "$f"; done
-    elif [[ $licence == *Apache-2.0* ]]; then
-      echo "The crate ships no licence file. It is used under Apache-2.0, see apache-2.0.txt. Authors: ${authors:-not named}"
-    elif [[ $licence == MIT ]]; then
-      printf 'The crate ships no licence file. The MIT licence:\n\nCopyright (c) %s\n\n' "${authors:-the authors of $name}"
-      sed -n '/^Permission is hereby granted/,$p' LICENSE
-    else
-      echo "no licence text for $name $version ($licence)" >&2; exit 1
-    fi
-  done <<<"$crates"
-} >"$stage/licences/petrunner-rust-crates.txt"
+bash /src/petrunner/check/licences.sh "$stage" x86_64-unknown-linux-gnu /target/voice/sherpa-onnx /src/netrunner
 
 for f in "$stage"/{petrunner,petrunner-window,nr-voice} /target/voice4/libnr-voice4.so; do
   echo "== ${f##*/}"
@@ -105,7 +68,7 @@ for f in "$stage"/{petrunner,petrunner-window,nr-voice} /target/voice4/libnr-voi
 done
 
 chmod -R u=rwX,go=rX "$stage"
-version=$(jq -r '.packages[] | select(.name == "petrunner") | .version' <<<"$meta")
+version=$(cargo metadata --format-version 1 --locked --no-deps --manifest-path /src/petrunner/Cargo.toml | jq -r '.packages[] | select(.name == "petrunner") | .version')
 pack() { tar -C "$1" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$2" --format=gnu -c .; }
 pack "$stage" "$SOURCE_DATE_EPOCH" | gzip -n -9 >"/target/petrunner-$version-x86_64-linux.tar.gz"
 
