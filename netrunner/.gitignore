@@ -1,0 +1,7 @@
+/target/
+/phone/build/
+/phone/.gradle/
+/phone/.kotlin/
+/voice/sherpa-onnx/
+/voice/qwentts/
+/voice/tmp.*/

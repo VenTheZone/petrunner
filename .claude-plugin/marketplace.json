@@ -1,0 +1,6 @@
+{
+  "name": "petrunner",
+  "description": "Petrunner, a character on your desktop.",
+  "owner": { "name": "VenTheZone" },
+  "plugins": [{ "name": "petrunner", "source": "./plugins/claude" }]
+}

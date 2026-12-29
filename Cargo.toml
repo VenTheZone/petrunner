@@ -1,0 +1,34 @@
+[package]
+name = "petrunner"
+description = "A character that stands on your Wayland desktop."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+members = ["window"]
+exclude = ["netrunner"]
+default-members = ["."]
+
+[dependencies]
+cosmic-text = "=0.19.0"
+cpal = "=0.18.2"
+data-encoding = "=2.11.1"
+futures = { version = "=0.3.34", default-features = false, features = ["executor"] }
+nr-her = { path = "netrunner/her" }
+nr-rules = { path = "netrunner/rules" }
+image-webp = "=0.2.5"
+libc = "=0.2.192"
+pulseaudio = "=0.3.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }
+smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = ["calloop"] }
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
+zbus = "=5.19.0"
+
+[profile.release]
+strip = true
+
+[dev-dependencies]
+wayland-client = "=0.31.15"

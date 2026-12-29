@@ -1,0 +1,2 @@
+[env]
+SHERPA_ONNX_LIB_DIR = { value = "voice/sherpa-onnx/lib", relative = true }

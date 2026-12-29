@@ -1,0 +1,16 @@
+[package]
+name = "petrunner-window"
+description = "Petrunner's settings window: a program of its own, which runs only while it is open."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+async-channel = "=2.5.0"
+gpui = "=0.3.0"
+gpui-base = "=1.1.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland"] }
+image = { version = "=0.25.10", default-features = false, features = ["webp"] }
+petrunner = { path = ".." }
+serde_json = "=1.0.157"

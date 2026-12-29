@@ -1,0 +1,447 @@
+diff --git a/ggml/include/ggml-vulkan.h b/ggml/include/ggml-vulkan.h
+index ed5ea5f..a00742b 100644
+--- a/ggml/include/ggml-vulkan.h
++++ b/ggml/include/ggml-vulkan.h
+@@ -16,6 +16,9 @@ GGML_BACKEND_API ggml_backend_t ggml_backend_vk_init(size_t dev_num);
+ GGML_BACKEND_API bool ggml_backend_is_vk(ggml_backend_t backend);
+ GGML_BACKEND_API int  ggml_backend_vk_get_device_count(void);
+ GGML_BACKEND_API void ggml_backend_vk_get_device_description(int device, char * description, size_t description_size);
++// Destroys the devices with their pipelines and all that the driver holds for them. Only when no backend and no buffer
++// is left. The next backend makes them anew.
++GGML_BACKEND_API void ggml_backend_vk_release_devices(void);
+ GGML_BACKEND_API void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total);
+ 
+ GGML_BACKEND_API ggml_backend_buffer_type_t ggml_backend_vk_buffer_type(size_t dev_num);
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 8232434..379248d 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -18718,6 +18718,20 @@ void vk_queue_handle_unsynchronized::submit(vk::ArrayProxy<const vk::SubmitInfo>
+     }
+ }
+ 
++void ggml_backend_vk_release_devices(void) {
++    for (auto & slot : vk_instance.devices) {
++        vk_device device = std::move(slot);
++        slot             = nullptr;
++        if (device) {
++            // these hold the device themselves
++            ggml_vk_destroy_buffer(device->sync_staging);
++            ggml_vk_destroy_buffer(device->iq_grid_buf);
++            delete (ggml_backend_vk_buffer_type_context *) device->buffer_type.context;
++            device->buffer_type.context = nullptr;
++        }
++    }
++}
++
+ vk_device_struct::~vk_device_struct() {
+     // the build failed before the device was created, nothing to destroy
+     if (!device) {
+diff --git a/ggml/src/ggml.cpp b/ggml/src/ggml.cpp
+index 0d388d4..50078bb 100644
+--- a/ggml/src/ggml.cpp
++++ b/ggml/src/ggml.cpp
+@@ -1,26 +1,3 @@
+ #include "ggml-impl.h"
+ 
+-#include <cstdlib>
+-#include <exception>
+-
+-static std::terminate_handler previous_terminate_handler;
+-
+-GGML_NORETURN static void ggml_uncaught_exception() {
+-    ggml_print_backtrace();
+-    if (previous_terminate_handler) {
+-        previous_terminate_handler();
+-    }
+-    abort(); // unreachable unless previous_terminate_handler was nullptr
+-}
+-
+-static bool ggml_uncaught_exception_init = []{
+-    const char * GGML_NO_BACKTRACE = getenv("GGML_NO_BACKTRACE");
+-    if (GGML_NO_BACKTRACE) {
+-        return false;
+-    }
+-    const auto prev{std::get_terminate()};
+-    GGML_ASSERT(prev != ggml_uncaught_exception);
+-    previous_terminate_handler = prev;
+-    std::set_terminate(ggml_uncaught_exception);
+-    return true;
+-}();
++// Upstream sets a terminate handler for the whole process here, which starts a debugger. A library leaves that to its host.
+diff --git a/src/backend.h b/src/backend.h
+index d73e8d8..b456948 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -100,7 +100,10 @@ static void qt_ggml_log(enum ggml_log_level level, const char * text, void * use
+ static void backend_load(void) {
+     static const bool loaded = [] {
+         ggml_log_set(qt_ggml_log, nullptr);
+-        ggml_backend_load_all();
++        // An abort says where and ends the process. It starts no debugger.
++        ggml_set_abort_callback([](const char * message) { qt_log(QT_LOG_ERROR, "[GGML] %s", message); });
++        // The backends are linked in. ggml_backend_load_all would look for
++        // more of them beside the program and in the current directory.
+         return true;
+     }();
+     (void) loaded;
+diff --git a/src/pipeline-codec.h b/src/pipeline-codec.h
+index a6cea8c..60de0e8 100644
+--- a/src/pipeline-codec.h
++++ b/src/pipeline-codec.h
+@@ -49,8 +49,9 @@
+ // Primed stream state snapshots kept per reference, LRU evicted.
+ static const int CODEC_SNAP_SLOTS = 8;
+ 
+-// Chunk width classes of the streaming decode: T in {1, 2, 4, 8}.
+-static const int CODEC_STREAM_CLASSES = 4;
++// Chunk width classes of the streaming decode: T in {1, 2, 4}. Upstream has 8
++// too, which holds 45 MiB more on the device and is no faster to the ear.
++static const int CODEC_STREAM_CLASSES = 3;
+ 
+ // One static stream graph of chunk width T and lane count M: built
+ // once, allocated once, replayed with per chunk uploads of codes,
+diff --git a/src/pipeline-tts.cpp b/src/pipeline-tts.cpp
+index f711e6a..a2917ec 100644
+--- a/src/pipeline-tts.cpp
++++ b/src/pipeline-tts.cpp
+@@ -143,7 +143,10 @@ bool pipeline_tts_load(PipelineTTS * pt,
+                        bool          use_fa,
+                        bool          clamp_fp16,
+                        int           max_batch,
+-                       float         codec_chunk_sec) {
++                       float         codec_chunk_sec,
++                       int           talker_ctx,
++                       bool          text_on_host,
++                       bool          drop_file_pages) {
+     pt->bp                  = bp;
+     pt->backend             = bp.backend;
+     pt->sched               = NULL;
+@@ -187,7 +190,7 @@ bool pipeline_tts_load(PipelineTTS * pt,
+     parse_languages(pt->gguf_talker, pt->languages);
+     parse_speakers(pt->gguf_talker, pt->speakers);
+ 
+-    if (!talker_weights_load(&pt->talker, pt->gguf_talker, pt->backend)) {
++    if (!talker_weights_load(&pt->talker, pt->gguf_talker, pt->backend, text_on_host ? bp.cpu_backend : bp.backend)) {
+         gf_close(&pt->gguf_talker);
+         return false;
+     }
+@@ -256,7 +259,7 @@ bool pipeline_tts_load(PipelineTTS * pt,
+     // max_new_tokens ~ 1500, so 4096 has 60% headroom). Predictor holds
+     // one frame of 16 sub-steps per slot.
+     if (!kv_cache_init(&pt->talker_kv, pt->talker.num_hidden_layers, pt->talker.num_key_value_heads,
+-                       pt->talker.head_dim, 4096, pt->max_batch, kv_type, pt->backend)) {
++                       pt->talker.head_dim, talker_ctx > 0 ? talker_ctx : 4096, pt->max_batch, kv_type, pt->backend)) {
+         ggml_backend_sched_free(pt->sched);
+         pt->sched = NULL;
+         pipeline_codec_free(&pt->codec);
+@@ -351,6 +354,12 @@ bool pipeline_tts_load(PipelineTTS * pt,
+            pt->model_size.c_str(), pt->model_type.c_str(), pt->tokenizer_type.c_str(), pt->num_code_groups,
+            pt->has_speaker_encoder ? "deferred" : "absent", pt->speakers.size(), pt->use_flash_attn ? "on" : "off",
+            pt->clamp_fp16 ? "on" : "off", pt->max_batch);
++#ifndef _WIN32
++    if (drop_file_pages) {
++        madvise(pt->gguf_talker.mapping, pt->gguf_talker.file_size, MADV_DONTNEED);
++        madvise(pt->codec.gguf.mapping, pt->codec.gguf.file_size, MADV_DONTNEED);
++    }
++#endif
+     return true;
+ }
+ 
+@@ -579,6 +588,17 @@ void tts_engine_free(TtsEngine * e) {
+     delete e;
+ }
+ 
++void tts_engine_fail(TtsEngine * e, const char * message, std::vector<TtsJob *> * retired) {
++    for (TtsSlot & s : e->slots) {
++        s.job->status = QT_STATUS_GENERATE_FAILED;
++        s.job->error  = message;
++        retired->push_back(s.job);
++    }
++    e->slots.clear();
++    e->codec_M         = 0;
++    e->codec_pending_n = 0;
++}
++
+ int tts_engine_active(const TtsEngine * e) {
+     return (int) e->slots.size();
+ }
+diff --git a/src/pipeline-tts.h b/src/pipeline-tts.h
+index b8ee5d9..4b76393 100644
+--- a/src/pipeline-tts.h
++++ b/src/pipeline-tts.h
+@@ -198,7 +198,10 @@ bool pipeline_tts_load(PipelineTTS * pt,
+                        bool          use_fa,
+                        bool          clamp_fp16,
+                        int           max_batch,
+-                       float         codec_chunk_sec);
++                       float         codec_chunk_sec,
++                       int           talker_ctx,
++                       bool          text_on_host,
++                       bool          drop_file_pages);
+ 
+ void pipeline_tts_free(PipelineTTS * pt);
+ 
+@@ -251,5 +254,9 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job);
+ // with status, error and out final.
+ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired);
+ 
++// After an exception out of admit or step: fail every occupied slot with
++// message and free it. Retired jobs append to *retired.
++void tts_engine_fail(TtsEngine * e, const char * message, std::vector<TtsJob *> * retired);
++
+ // Number of currently occupied slots.
+ int tts_engine_active(const TtsEngine * e);
+diff --git a/src/qwen.cpp b/src/qwen.cpp
+index 0974624..da754da 100644
+--- a/src/qwen.cpp
++++ b/src/qwen.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "backend.h"
+ #include "bpe.h"
++#include "ggml-vulkan.h"
+ #include "pipeline-tts.h"
+ #include "qt-error.h"
+ #include "sampling-defaults.h"
+@@ -200,6 +201,10 @@ const char * qt_version(void) {
+     return QWEN_VERSION;
+ }
+ 
++int qt_abi_version(void) {
++    return QT_ABI_VERSION;
++}
++
+ const char * qt_last_error(void) {
+     // c_str() on an empty std::string is guaranteed to point to a NUL
+     // byte by C++11, so callers never have to NULL-check the result.
+@@ -238,6 +243,26 @@ void qt_init_default_params(struct qt_init_params * p) {
+ 
+     p->codec_chunk_sec = QT_CODEC_CHUNK_SEC_DEFAULT;
+     p->device          = nullptr;
++    p->talker_ctx      = 0;
++    p->text_on_host    = false;
++    p->drop_file_pages = false;
++}
++
++int64_t qt_gpu_free(void) {
++    try {
++        backend_load();
++        ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
++        dev                    = dev ? dev : ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
++        if (!dev) {
++            return -1;
++        }
++        size_t free = 0, total = 0;
++        ggml_backend_dev_memory(dev, &free, &total);
++        return (int64_t) free;
++    } catch (const std::exception & e) {
++        qt_set_error("%s", e.what());
++        return -1;
++    }
+ }
+ 
+ void qt_tts_default_params(struct qt_tts_params * p) {
+@@ -364,6 +389,11 @@ static qt_status qt_extract_voice_ref_run(qt_context * q, RefJob * job) {
+     }
+ }
+ 
++// Handles alive. The last one to go takes the devices along, on which the
++// driver holds 100 to 300 MiB for as long as they exist.
++static std::mutex g_alive_mu;
++static int        g_alive = 0;
++
+ // Compute worker: the single thread that touches the backend on this
+ // handle. Sleeps until work arrives, then drains pending extractions at
+ // a frame boundary, admits queued jobs into free slots and steps the
+@@ -400,10 +430,23 @@ static void qt_worker(qt_context * q) {
+                 TtsJob * j = q->queue.front();
+                 q->queue.pop_front();
+                 lk.unlock();
+-                const bool admitted = tts_engine_admit(e, j);
++                bool admitted = false;
++                try {
++                    admitted = tts_engine_admit(e, j);
++                } catch (const std::exception & x) {
++                    // The driver throws on a lost device. Off this thread
++                    // it would end the process.
++                    tts_engine_fail(e, x.what(), &retired);
++                    j->status = QT_STATUS_GENERATE_FAILED;
++                    j->error  = x.what();
++                }
+                 lk.lock();
+                 if (!admitted) {
+                     j->done = true;
++                    for (TtsJob * r : retired) {
++                        r->done = true;
++                    }
++                    retired.clear();
+                     q->cv_done.notify_all();
+                 }
+             }
+@@ -412,13 +455,18 @@ static void qt_worker(qt_context * q) {
+             }
+             lk.unlock();
+             retired.clear();
+-            tts_engine_step(e, &retired);
++            try {
++                tts_engine_step(e, &retired);
++            } catch (const std::exception & x) {
++                tts_engine_fail(e, x.what(), &retired);
++            }
+             lk.lock();
+             for (TtsJob * j : retired) {
+                 j->done = true;
+             }
+             if (!retired.empty()) {
+                 q->cv_done.notify_all();
++                retired.clear();
+             }
+         }
+     }
+@@ -452,6 +500,10 @@ struct qt_context * qt_init(const struct qt_init_params * params) {
+     // (BackendPair, PipelineTTS) are zero-init, std containers in
+     // BPETokenizer construct empty.
+     qt_context * q = new qt_context();
++    {
++        std::lock_guard<std::mutex> lk(g_alive_mu);
++        g_alive++;
++    }
+ 
+     // The load chain runs inside a try block. Any failure deep in the
+     // GGUF reader, the codec load or the LM weight load throws via
+@@ -466,8 +518,10 @@ struct qt_context * qt_init(const struct qt_init_params * params) {
+             qt_throw("qt_init: backend_init failed (no GGML backend available)");
+         }
+ 
++        const bool v7 = params->abi_version >= 7;
+         if (!pipeline_tts_load(&q->pt, params->talker_path, params->codec_path, q->bp, params->use_fa,
+-                               params->clamp_fp16, max_batch, chunk_sec)) {
++                               params->clamp_fp16, max_batch, chunk_sec, v7 ? params->talker_ctx : 0,
++                               v7 && params->text_on_host, v7 && params->drop_file_pages)) {
+             qt_throw("qt_init: pipeline_tts_load failed for '%s' / '%s'", params->talker_path, params->codec_path);
+         }
+ 
+@@ -513,6 +567,10 @@ void qt_free(struct qt_context * q) {
+     pipeline_tts_free(&q->pt);
+     backend_release(q->bp.backend, q->bp.cpu_backend);
+     delete q;
++    std::lock_guard<std::mutex> lk(g_alive_mu);
++    if (--g_alive == 0) {
++        ggml_backend_vk_release_devices();
++    }
+ }
+ 
+ void qt_voice_ref_free(struct qt_voice_ref * ref) {
+diff --git a/src/qwen.h b/src/qwen.h
+index 8dce26d..a065310 100644
+--- a/src/qwen.h
++++ b/src/qwen.h
+@@ -59,7 +59,7 @@ extern "C" {
+ // git short hash + commit date string returned by qt_version(); for
+ // binding compat checks, QT_ABI_VERSION is the only number that
+ // matters.
+-#define QT_ABI_VERSION 6
++#define QT_ABI_VERSION 7
+ 
+ // Oldest struct layout this build addresses. A v4 or older
+ // qt_tts_params places its trailing fields at offsets this build does
+@@ -72,6 +72,9 @@ extern "C" {
+ // thread, no allocation. Pointer stays valid for the process lifetime.
+ QT_API const char * qt_version(void);
+ 
++// QT_ABI_VERSION of this build. Asked before any struct is handed over.
++QT_API int qt_abi_version(void);
++
+ // Status code returned by every fallible entry. QT_STATUS_OK is always
+ // zero so `if (rc)` reads as `if (rc != QT_STATUS_OK)`.
+ enum qt_status {
+@@ -161,8 +164,23 @@ struct qt_init_params {
+     // GGML device the handle runs on, by name (CUDA0, Vulkan0, MTL0,
+     // CPU...). NULL selects the best available device. Since ABI 6.
+     const char * device;
++
++    // Since ABI 7. Positions of the talker's KV cache, 0 for 4096.
++    int talker_ctx;
++
++    // Since ABI 7. Keep the text embedding table, which is only looked
++    // up, in main memory instead of on the device.
++    bool text_on_host;
++
++    // Since ABI 7. Let the pages of both GGUF files leave memory once the
++    // weights are on the device.
++    bool drop_file_pages;
+ };
+ 
++// Free bytes on the graphics card that qt_init would take when device is
++// NULL, or -1 when there is none and it would take the CPU.
++QT_API int64_t qt_gpu_free(void);
++
+ // Initialise to the standard defaults: both paths NULL (caller must set
+ // them before calling qt_init), use_fa true, clamp_fp16 false,
+ // max_batch 1, codec_chunk_sec 24.0, device NULL.
+diff --git a/src/talker-weights.h b/src/talker-weights.h
+index 37348e4..0e950fb 100644
+--- a/src/talker-weights.h
++++ b/src/talker-weights.h
+@@ -135,9 +135,18 @@ struct TalkerWeights {
+ 
+     struct ggml_context * weight_ctx;
+     ggml_backend_buffer_t weight_buf;
++
++    // The text table alone, when it stays on another backend.
++    struct ggml_context * text_ctx;
++    ggml_backend_buffer_t text_buf;
+ };
+ 
+-static bool talker_weights_load(TalkerWeights * tw, const GGUFModel & gf, ggml_backend_t backend) {
++static void talker_weights_free(TalkerWeights * tw);
++
++static bool talker_weights_load(TalkerWeights *   tw,
++                                const GGUFModel & gf,
++                                ggml_backend_t    backend,
++                                ggml_backend_t    text_backend) {
+     tw->hidden_size         = (int) gf_get_u32(gf, "qwen3-tts.talker.embedding_length");
+     tw->intermediate_size   = (int) gf_get_u32(gf, "qwen3-tts.talker.feed_forward_length");
+     tw->num_hidden_layers   = (int) gf_get_u32(gf, "qwen3-tts.talker.block_count");
+@@ -172,7 +181,11 @@ static bool talker_weights_load(TalkerWeights * tw, const GGUFModel & gf, ggml_b
+     wctx_init(&wctx, n_tensors);
+ 
+     tw->codec_embedding = gf_load_tensor(&wctx, gf, "talker.codec_embd.weight");
+-    tw->text_embedding  = gf_load_tensor(&wctx, gf, "talker.text_embd.weight");
++    WeightCtx text = {};
++    if (text_backend != backend) {
++        wctx_init(&text, 1);
++    }
++    tw->text_embedding  = gf_load_tensor(text.ctx ? &text : &wctx, gf, "talker.text_embd.weight");
+     tw->text_proj_fc1_w = gf_load_tensor(&wctx, gf, "talker.text_proj.fc1.weight");
+     tw->text_proj_fc1_b = gf_load_tensor(&wctx, gf, "talker.text_proj.fc1.bias");
+     tw->text_proj_fc2_w = gf_load_tensor(&wctx, gf, "talker.text_proj.fc2.weight");
+@@ -213,6 +226,12 @@ static bool talker_weights_load(TalkerWeights * tw, const GGUFModel & gf, ggml_b
+     }
+     tw->weight_ctx = wctx.ctx;
+     tw->weight_buf = wctx.buffer;
++    tw->text_ctx   = text.ctx;
++    if (text.ctx && !wctx_alloc(&text, text_backend)) {
++        talker_weights_free(tw);
++        return false;
++    }
++    tw->text_buf = text.buffer;
+ 
+     qt_log(QT_LOG_INFO,
+            "[Talker] Loaded: %d layers, hidden %d, heads %d/%d, head_dim %d, "
+@@ -224,6 +243,14 @@ static bool talker_weights_load(TalkerWeights * tw, const GGUFModel & gf, ggml_b
+ }
+ 
+ static void talker_weights_free(TalkerWeights * tw) {
++    if (tw->text_buf) {
++        ggml_backend_buffer_free(tw->text_buf);
++        tw->text_buf = NULL;
++    }
++    if (tw->text_ctx) {
++        ggml_free(tw->text_ctx);
++        tw->text_ctx = NULL;
++    }
+     if (tw->weight_buf) {
+         ggml_backend_buffer_free(tw->weight_buf);
+         tw->weight_buf = NULL;
