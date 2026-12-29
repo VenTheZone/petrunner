@@ -1,7 +1,7 @@
 pub mod art;
 pub mod desktop;
 pub mod door;
-#[cfg_attr(windows, path = "freebuff_windows.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "freebuff_none.rs")]
 pub mod freebuff;
 pub mod link;
 pub mod pose;

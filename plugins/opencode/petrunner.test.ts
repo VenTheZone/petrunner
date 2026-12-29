@@ -9,11 +9,12 @@ import plugin from "./petrunner.ts"
 const WIN = process.platform === "win32"
 const PROGRAM = WIN ? "petrunner.exe" : "petrunner"
 const PROGRAM_DIR = WIN ? "petrunner" : ".local/share/petrunner"
+const inside = (at: string) => process.platform === "darwin" && at === "0.2.0" ? "Petrunner.app/Contents/MacOS" : ""
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("node:fs"), at = (f) => require("node:path").join(process.platform === "win32" ? require("node:path").dirname(process.execPath) : __dirname, f)
 const read = (f) => { try { return fs.readFileSync(at(f), "utf8") } catch { return "" } }
 const mode = read("mode")
-fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: process.platform === "win32" ? "" : fs.readlinkSync("/proc/self/fd/2") }) + "\\n")
+fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: process.platform === "win32" ? "" : process.platform === "linux" ? fs.readlinkSync("/proc/self/fd/2") : fs.fstatSync(2).rdev === fs.statSync("/dev/null").rdev ? "/dev/null" : "not /dev/null" }) + "\\n")
 if (mode !== "slow") process.stdout.write(read("want"))
 if (mode === "die") process.exit(1)
 if (mode === "slow") { setTimeout(() => process.stdout.write(read("want")), 500) }
@@ -49,7 +50,7 @@ const info: any = {
 
 function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.2.0" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "petrunner-oc-"))
-  const bin = join(home, PROGRAM_DIR, at)
+  const bin = join(home, PROGRAM_DIR, at, inside(at))
   mkdirSync(bin, { recursive: true })
   if (installed) { if (WIN) copyFileSync(built, join(bin, PROGRAM)); else writeFileSync(join(bin, PROGRAM), STAND_IN, { mode: 0o755 }) }
   writeFileSync(join(bin, "want"), JSON.stringify({ t: "want", ...want }) + "\n")
@@ -194,7 +195,7 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     if (mode !== "missing") await until(() => w.runs().length === 1)
     await sleep(200)
     const start = Date.now()
-    busy(copy, 40000)
+    busy(copy, 80000)
     await until(() => !copy.pending())
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
@@ -391,7 +392,7 @@ test("a new link is told of every session, and knows nothing of what the old one
 test("the child is kept at arm's length", async (t) => {
   const broken = world(t, { installed: false })
   broken.set(PROGRAM, "#!/nonexistent\n")
-  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.0", PROGRAM), 0o755)
+  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.0", inside("0.2.0"), PROGRAM), 0o755)
   const a = broken.load()
   a.push(ev("session.created", "ses_a"))
   await sleep(300)

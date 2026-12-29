@@ -1,10 +1,10 @@
-#![cfg_attr(all(windows, feature = "stand-in-mic"), allow(dead_code, unused_imports))]
+#![cfg_attr(all(not(target_os = "linux"), feature = "stand-in-mic"), allow(dead_code, unused_imports))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use futures::executor::block_on;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use pulseaudio::{Client, protocol};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -18,6 +18,8 @@ const SILENT: Duration = Duration::from_secs(3);
 const NONE: &str = "I found no microphone.";
 const GONE: &str = "The microphone you chose is not there. Pick another on the Voice page.";
 const SHUT: &str = "I could not open the microphone.";
+#[cfg(target_os = "macos")]
+const FORBIDDEN: &str = "macOS does not let me use the microphone: allow Petrunner in System Settings, Privacy & Security, Microphone.";
 #[cfg(windows)]
 const FORBIDDEN: &str = "Windows does not let me use the microphone: allow it in the privacy settings for the microphone, for desktop apps too.";
 
@@ -57,7 +59,7 @@ impl Sink {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn server() -> Option<Client> {
     let socket = UnixStream::connect(pulseaudio::socket_path_from_env()?).ok()?;
     socket.set_read_timeout(Some(WAIT)).and_then(|()| socket.set_write_timeout(Some(WAIT))).ok()?;
@@ -65,10 +67,10 @@ fn server() -> Option<Client> {
     Client::new_unix(c"petrunner", socket, Some(cookie)).ok()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn hears_the_room(source: &protocol::SourceInfo) -> bool { source.monitor_of_sink_index.is_none() }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn devices() -> Vec<(String, String)> {
     let Some(all) = server().and_then(|server| block_on(server.list_sources()).ok()) else { return vec![] };
     all.into_iter().filter(hears_the_room).map(|source| {
@@ -77,10 +79,10 @@ pub fn devices() -> Vec<(String, String)> {
     }).collect()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 enum Open { Server(#[allow(dead_code)] pulseaudio::RecordStream), Alsa(#[allow(dead_code)] cpal::Stream) }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn open(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     match server() {
         Some(server) => on_server(&server, chosen, into),
@@ -88,7 +90,7 @@ fn open(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn on_server(server: &Client, chosen: &str, into: Sink) -> Result<Open, &'static str> {
     let source = if chosen.is_empty() { block_on(server.source_info_by_name(protocol::DEFAULT_SOURCE.to_owned())).map_err(|_| NONE)? }
         else { block_on(server.list_sources()).map_err(|_| NONE)?.into_iter().find(|s| s.name.to_string_lossy() == chosen).ok_or(GONE)? };
@@ -106,7 +108,7 @@ fn on_server(server: &Client, chosen: &str, into: Sink) -> Result<Open, &'static
     block_on(server.create_record_stream(params, heard)).map(Open::Server).map_err(|_| SHUT)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn on_alsa(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     if !chosen.is_empty() { return Err(GONE); }
     let device = cpal::default_host().default_input_device().ok_or(NONE)?;
@@ -120,7 +122,7 @@ fn on_alsa(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     Ok(Open::Alsa(stream))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn close(stream: Open) {
     match stream {
         Open::Server(stream) => { let _ = block_on(stream.delete()); }
@@ -128,7 +130,7 @@ fn close(stream: Open) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "linux"))]
 pub fn devices() -> Vec<(String, String)> {
     let Ok(all) = cpal::default_host().input_devices() else { return vec![] };
     all.filter_map(|d| Some((d.id().ok()?.to_string(), d.description().ok()?.name().to_string()))).collect()
@@ -149,9 +151,9 @@ fn denied(key: &str) -> bool {
     })
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "linux"), test))]
 struct Resample { step: f64, room: f64, sum: f64 }
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "linux"), test))]
 impl Resample {
     fn new(rate: u32) -> Resample { let step = f64::from(rate) / f64::from(RATE); Resample { step, room: step, sum: 0. } }
     fn push(&mut self, x: f32, out: &mut Vec<f32>) {
@@ -166,16 +168,28 @@ impl Resample {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "linux"))]
 struct Open(#[allow(dead_code)] Option<cpal::Stream>);
 
-#[cfg(windows)]
+#[cfg(not(target_os = "linux"))]
 fn close(stream: Open) { drop(stream) }
 
-#[cfg(all(windows, not(feature = "stand-in-mic")))]
+#[cfg(target_os = "macos")]
+fn forbidden() -> bool {
+    #[link(name = "AVFoundation", kind = "framework")]
+    unsafe extern "C" {}
+    let Some(device) = objc2::runtime::AnyClass::get(c"AVCaptureDevice") else { return false };
+    let audio = objc2_foundation::NSString::from_str("soun");
+    let status: isize = unsafe { objc2::msg_send![device, authorizationStatusForMediaType: &*audio] };
+    matches!(status, 1 | 2)
+}
+#[cfg(windows)]
+fn forbidden() -> bool { denied(CONSENT) }
+
+#[cfg(all(not(target_os = "linux"), not(feature = "stand-in-mic")))]
 fn refused(e: cpal::Error) -> &'static str { if e.message().is_some_and(|m| m.contains("-2147024891")) { FORBIDDEN } else { SHUT } }
 
-#[cfg(all(windows, not(feature = "stand-in-mic")))]
+#[cfg(all(not(target_os = "linux"), not(feature = "stand-in-mic")))]
 fn stream<T: cpal::SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, into: Sink) -> Result<cpal::Stream, cpal::Error> where f32: cpal::FromSample<T> {
     let (channels, mut resample, mut out) = (usize::from(config.channels).max(1), Resample::new(config.sample_rate), vec![]);
     device.build_input_stream(config, move |sound: &[T], _: &cpal::InputCallbackInfo| {
@@ -188,10 +202,10 @@ fn stream<T: cpal::SizedSample>(device: &cpal::Device, config: cpal::StreamConfi
     }, |_| {}, Some(WAIT))
 }
 
-#[cfg(all(windows, not(feature = "stand-in-mic")))]
+#[cfg(all(not(target_os = "linux"), not(feature = "stand-in-mic")))]
 fn open(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     use cpal::SampleFormat::{F32, I16, I32};
-    if denied(CONSENT) { return Err(FORBIDDEN); }
+    if forbidden() { return Err(FORBIDDEN); }
     let host = cpal::default_host();
     let device = if chosen.is_empty() { host.default_input_device().ok_or(NONE)? }
         else { host.input_devices().map_err(|_| NONE)?.find(|d| d.id().is_ok_and(|id| id.to_string() == chosen)).ok_or(GONE)? };
@@ -206,9 +220,9 @@ fn open(chosen: &str, into: Sink) -> Result<Open, &'static str> {
     Ok(Open(Some(stream)))
 }
 
-#[cfg(all(windows, feature = "stand-in-mic"))]
+#[cfg(all(not(target_os = "linux"), feature = "stand-in-mic"))]
 fn open(_: &str, into: Sink) -> Result<Open, &'static str> {
-    if denied(CONSENT) { return Err(FORBIDDEN); }
+    if forbidden() { return Err(FORBIDDEN); }
     into.take(std::iter::repeat_n(0.1, RATE as usize));
     Ok(Open(None))
 }

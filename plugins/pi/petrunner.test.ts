@@ -9,11 +9,12 @@ import extension from "./index.ts"
 const WIN = process.platform === "win32"
 const PROGRAM = WIN ? "petrunner.exe" : "petrunner"
 const PROGRAM_DIR = WIN ? "petrunner" : ".local/share/petrunner"
+const inside = (at: string) => process.platform === "darwin" && at === "0.2.0" ? "Petrunner.app/Contents/MacOS" : ""
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("node:fs"), at = (f) => require("node:path").join(process.platform === "win32" ? require("node:path").dirname(process.execPath) : __dirname, f)
 const read = (f) => { try { return fs.readFileSync(at(f), "utf8") } catch { return "" } }
 const mode = read("mode")
-fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: process.platform === "win32" ? "" : fs.readlinkSync("/proc/self/fd/2") }) + "\\n")
+fs.appendFileSync(at("runs"), JSON.stringify({ pid: process.pid, args: process.argv.slice(2), env: process.env, cwd: process.cwd(), err: process.platform === "win32" ? "" : process.platform === "linux" ? fs.readlinkSync("/proc/self/fd/2") : fs.fstatSync(2).rdev === fs.statSync("/dev/null").rdev ? "/dev/null" : "not /dev/null" }) + "\\n")
 setTimeout(() => process.stdout.write(read("want")), mode === "slow" ? 500 : 0)
 if (mode === "die") setTimeout(() => process.exit(1), 50)
 setTimeout(() => process.exit(0), 30000)
@@ -38,7 +39,7 @@ const until = async (f: () => any) => { for (let i = 0; i < 1500; i++) { if (f()
 
 function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.2.0" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "petrunner-pi-"))
-  const bin = join(home, PROGRAM_DIR, at)
+  const bin = join(home, PROGRAM_DIR, at, inside(at))
   mkdirSync(bin, { recursive: true })
   if (installed) { if (WIN) copyFileSync(built, join(bin, PROGRAM)); else writeFileSync(join(bin, PROGRAM), STAND_IN, { mode: 0o755 }) }
   writeFileSync(join(bin, "want"), JSON.stringify({ t: "want", ...want }) + "\n")
@@ -166,7 +167,7 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     await sleep(200)
     p.emit("agent_start")
     const start = Date.now()
-    for (let i = 0; i < 40000; i++) p.emit("tool_execution_start", tool(i % 2 ? "read" : "bash", "t" + i))
+    for (let i = 0; i < 80000; i++) p.emit("tool_execution_start", tool(i % 2 ? "read" : "bash", "t" + i))
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
     assert.equal(w.runs().length, mode === "missing" ? 0 : 1, mode + ": no retries")
@@ -289,7 +290,7 @@ test("no prompt while Pi compacts by hand", async (t) => {
 test("the child is kept at arm's length", async (t) => {
   const broken = world(t, { installed: false })
   broken.set(PROGRAM, "#!/nonexistent\n")
-  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.0", PROGRAM), 0o755)
+  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.0", inside("0.2.0"), PROGRAM), 0o755)
   broken.load().emit("agent_start")
   await sleep(300)
 

@@ -7,6 +7,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 const COMING: Duration = Duration::from_secs(20);
+const AGAIN: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 5 } else { 0 });
 
 #[cfg(unix)]
 fn kept(name: &str) -> bool {
@@ -32,8 +33,32 @@ pub fn env() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
 #[cfg(unix)]
 pub fn start_her(exe: &Path, words: &[&str]) -> io::Result<Child> {
     use std::os::unix::process::CommandExt;
+    #[cfg(target_os = "macos")]
+    if let Some(app) = bundle(exe) { return open(&app, words); }
     Command::new(exe).args(words).env_clear().envs(env())
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).current_dir("/").process_group(0).spawn()
+}
+
+#[cfg(target_os = "macos")]
+pub fn bundle(exe: &Path) -> Option<std::path::PathBuf> {
+    let exe = exe.canonicalize().ok()?;
+    let inside = exe.parent()?;
+    let contents = inside.parent()?;
+    let app = contents.parent()?;
+    (inside.ends_with("Contents/MacOS") && app.extension()? == "app").then(|| app.into())
+}
+
+#[cfg(target_os = "macos")]
+fn open(app: &Path, words: &[&str]) -> io::Result<Child> {
+    let mut command = Command::new("/usr/bin/open");
+    command.args(["-n", "-g"]);
+    for (name, value) in env() {
+        let mut both = name;
+        both.push("=");
+        both.push(value);
+        command.arg("--env").arg(both);
+    }
+    command.arg(app).arg("--args").args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).current_dir("/").spawn()
 }
 
 #[cfg(windows)]
@@ -52,12 +77,15 @@ pub fn start_her(exe: &Path, words: &[&str]) -> io::Result<Child> {
 }
 
 fn reach(folder: &Path, from: &str) -> Result<Knock, String> {
-    let (begin, mut started) = (Instant::now(), None::<Child>);
+    let (begin, mut started, mut since) = (Instant::now(), None::<Child>, Instant::now());
     loop {
         if let Some(knock) = door::knock(folder, from)? { return Ok(knock); }
         match &mut started {
-            Some(her) => match her.try_wait() { Ok(Some(end)) if !end.success() => return Err("she could not be started".into()), Ok(Some(_)) => started = None, _ => {} },
-            None => started = Some(std::env::current_exe().and_then(|exe| start_her(&exe, &["--linked"])).map_err(|e| format!("she could not be started: {}", e.kind()))?),
+            Some(her) => match her.try_wait() { Ok(Some(end)) if !end.success() => return Err("she could not be started".into()), Ok(Some(_)) => if since.elapsed() >= AGAIN { started = None }, _ => {} },
+            None => {
+                since = Instant::now();
+                started = Some(std::env::current_exe().and_then(|exe| start_her(&exe, &["--linked"])).map_err(|e| format!("she could not be started: {}", e.kind()))?);
+            }
         }
         if begin.elapsed() > COMING { return Err("she does not answer".into()); }
         std::thread::sleep(Duration::from_millis(40));

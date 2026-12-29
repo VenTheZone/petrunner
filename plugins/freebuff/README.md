@@ -1,6 +1,6 @@
 # Petrunner and Freebuff
 
-This is Linux only; on Windows she does not follow Freebuff yet.
+This is Linux only; on Windows and the Mac she does not follow Freebuff yet.
 
 Freebuff has no plugins, so nothing is installed into it. The `petrunner`
 program follows it from outside, in two ways that do not depend on each other:

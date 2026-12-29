@@ -1,5 +1,6 @@
 mod listen;
-#[cfg_attr(unix, path = "window/wayland.rs")]
+#[cfg_attr(target_os = "linux", path = "window/wayland.rs")]
+#[cfg_attr(target_os = "macos", path = "window/mac.rs")]
 #[cfg_attr(windows, path = "window/windows.rs")]
 mod sys;
 

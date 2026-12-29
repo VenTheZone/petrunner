@@ -24,12 +24,16 @@ mod sys {
     pub const LEFT: &[&str] = &["door", "key", "key.new"];
 
     pub fn me() -> u32 {
-        fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid())
+        unsafe { libc::geteuid() }
     }
 
     pub fn folder() -> PathBuf {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute());
-        runtime.unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", me()))).join("petrunner")
+        let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        if let Some(runtime) = set("XDG_RUNTIME_DIR") { return runtime.join("petrunner"); }
+        #[cfg(target_os = "macos")]
+        return set("HOME").unwrap_or_else(|| "/var/empty".into()).join(".petrunner");
+        #[cfg(not(target_os = "macos"))]
+        PathBuf::from(format!("/run/user/{}/petrunner", me()))
     }
 
     pub fn check(folder: &Path, user: u32) -> Result<(), String> {

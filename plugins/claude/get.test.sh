@@ -7,17 +7,22 @@ server=
 trap '[ -z "$server" ] || kill "$server" 2>/dev/null; rm -rf "$t"' EXIT
 unset XDG_DATA_HOME http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 
-mkdir "$t/pack" "$t/www"
-printf '#!/bin/sh\necho she\n' >"$t/pack/petrunner"
+mac=
+[ "$(uname -s)" != Darwin ] || mac=1
+if [ -n "$mac" ]; then hash=(shasum -a 256) inside=Petrunner.app/Contents/MacOS/petrunner; else hash=(sha256sum) inside=petrunner; fi
+
+mkdir -p "$(dirname "$t/pack/$inside")" "$t/www" "$t/own"
+printf '#!/bin/sh\necho she\n' >"$t/pack/$inside"
 head -c 200000 /dev/urandom >"$t/pack/pictures"
-chmod +x "$t/pack/petrunner"
-tar -czf "$t/www/she.tar.gz" -C "$t/pack" .
-sum=$(sha256sum "$t/www/she.tar.gz" | cut -d' ' -f1)
+chmod +x "$t/pack/$inside"
+cp "$t/pack/$inside" "$t/own/petrunner"
+if [ -n "$mac" ]; then ditto -c -k "$t/pack" "$t/www/she"; else tar -czf "$t/www/she" -C "$t/pack" .; fi
+sum=$("${hash[@]}" "$t/www/she" | cut -d' ' -f1)
 
 cat >"$t/serve.py" <<'PY'
 import http.server, sys, pathlib
 body = pathlib.Path(sys.argv[1]).read_bytes()
-winner = pathlib.Path(sys.argv[2]) / "petrunner"
+winner = pathlib.Path(sys.argv[2])
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         print(self.path, file=sys.stderr, flush=True)
@@ -36,14 +41,15 @@ s = http.server.HTTPServer(("127.0.0.1", 0), H)
 print(s.server_address[1], flush=True)
 s.serve_forever()
 PY
-python3 -I "$t/serve.py" "$t/www/she.tar.gz" "$t/home/.local/share/petrunner/0.2.0" >"$t/port" 2>"$t/asked" &
+python3 -I "$t/serve.py" "$t/www/she" "$t/home/.local/share/petrunner/0.2.0/$inside" >"$t/port" 2>"$t/asked" &
 server=$!
 for _ in $(seq 100); do [ -s "$t/port" ] && break; sleep 0.1; done
 url=http://127.0.0.1:$(cat "$t/port")
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
-made() { sed -e "s|^nixos=.*|nixos=$t/nixos|" -e "s|^url=.*|url=$url/$1|" -e "s|^sha256=.*|sha256=$2|" "$here/get.sh" >"$t/get.sh"; }
-her() { HOME=$t/home bash "$t/get.sh" "$@"; }
+with() { sed -e "s|^nixos=.*|nixos=$t/nixos|" -e "s|^sha256=.*|sha256=$1|" -e "s|^mac_sha256=.*|mac_sha256=$1|" "$here/get.sh" >"$t/get.sh"; }
+made() { with "$2"; sed -e "s|^url=.*|url=$url/$1|" -e "s|^mac_url=.*|mac_url=$url/$1|" "$t/get.sh" >"$t/get.new"; mv "$t/get.new" "$t/get.sh"; }
+her() { HOME=$t/home "$BASH" "$t/get.sh" "$@"; }
 nothing() { [ -z "$(find "$t/home" ! -type d 2>/dev/null)" ] && [ ! -e "$t/home/.local/share/petrunner/0.2.0" ] && ! compgen -G "$t/home/.local/share/petrunner/.new.*" >/dev/null; }
 refused() {
   made "$1" "$2"
@@ -53,7 +59,7 @@ refused() {
   if her find >/dev/null; then fail "$3: found"; fi
 }
 
-sed -e "s|^nixos=.*|nixos=$t/nixos|" -e "s|^sha256=.*|sha256=|" "$here/get.sh" >"$t/get.sh"
+with ""
 if her install 2>/dev/null; then fail "empty sum: installed"; fi
 if her info >/dev/null; then fail "empty sum: offered"; fi
 nothing || fail "empty sum: left something"
@@ -70,7 +76,7 @@ her info | grep -q "$url/whole" || fail "info does not name the address"
 [ ! -e "$t/home/.local/share/petrunner/0.2.0" ] || fail "info installed"
 her install || fail "right sum: not installed"
 program=$(her find)
-[ "$program" = "$t/home/.local/share/petrunner/0.2.0/petrunner" ] && [ "$("$program")" = she ] || fail "right sum: no program"
+[ "$program" = "$t/home/.local/share/petrunner/0.2.0/$inside" ] && [ "$("$program")" = she ] || fail "right sum: no program"
 [ "$(ls -A "$t/home/.local/share/petrunner")" = 0.2.0 ] || fail "right sum: left something beside it"
 
 rm -rf "$t/home"
@@ -80,7 +86,7 @@ her install 2>/dev/null || fail "another install got there first: this one says 
 
 rm -rf "$t/home"
 mkdir -p "$t/home/.local/share/petrunner/.new.old" "$t/home/.local/share/petrunner/.new.young"
-touch -d '2 hours ago' "$t/home/.local/share/petrunner/.new.old"
+if [ -n "$mac" ]; then touch -t "$(date -v-2H +%Y%m%d%H%M)" "$t/home/.local/share/petrunner/.new.old"; else touch -d '2 hours ago' "$t/home/.local/share/petrunner/.new.old"; fi
 made whole "$sum"
 her install || fail "beside a leftover: not installed"
 [ ! -e "$t/home/.local/share/petrunner/.new.old" ] || fail "an old leftover stays"
@@ -88,19 +94,19 @@ her install || fail "beside a leftover: not installed"
 
 rm -rf "$t/home"
 (cd "$t" && XDG_DATA_HOME=elsewhere her install) || fail "relative XDG_DATA_HOME: not installed"
-[ "$(cd "$t" && XDG_DATA_HOME=elsewhere her find)" = "$t/home/.local/share/petrunner/0.2.0/petrunner" ] || fail "relative XDG_DATA_HOME was used"
+[ "$(cd "$t" && XDG_DATA_HOME=elsewhere her find)" = "$t/home/.local/share/petrunner/0.2.0/$inside" ] || fail "relative XDG_DATA_HOME was used"
 
 rm -rf "$t/home"
 mkdir "$t/bin"
 printf '#!/bin/sh\necho "$*" >%s/curled\nexit 1\n' "$t" >"$t/bin/curl"
 chmod +x "$t/bin/curl"
-sed -e "s|^nixos=.*|nixos=$t/nixos|" -e "s|^sha256=.*|sha256=$sum|" "$here/get.sh" >"$t/get.sh"
+with "$sum"
 if PATH=$t/bin:$PATH her install 2>/dev/null; then fail "stand-in curl: installed"; fi
 [[ $(cat "$t/curled") == *"--proto =https --proto-redir =https --max-filesize "* ]] || fail "curl may leave https or fill the disk: $(cat "$t/curled")"
 
 rm -rf "$t/home"
 mkdir -p "$t/home/.local/share/petrunner/local"
-ln -s "$t/pack/petrunner" "$t/home/.local/share/petrunner/local/petrunner"
+ln -s "$t/own/petrunner" "$t/home/.local/share/petrunner/local/petrunner"
 sed "s|^nixos=.*|nixos=$t/nixos|" "$here/get.sh" >"$t/get.sh"
 [ "$(her find)" = "$t/home/.local/share/petrunner/local/petrunner" ] || fail "own build: not found"
 : >"$t/asked"
@@ -115,6 +121,6 @@ if out=$(her info); then fail "NixOS: offered"; fi
 [[ $out == "On NixOS"* ]] || fail "NixOS: info said $out"
 [ ! -s "$t/asked" ] || fail "NixOS: asked the server"
 mkdir -p "$t/home/.local/share/petrunner/local"
-ln -s "$t/pack/petrunner" "$t/home/.local/share/petrunner/local/petrunner"
+ln -s "$t/own/petrunner" "$t/home/.local/share/petrunner/local/petrunner"
 [ "$(her find)" = "$t/home/.local/share/petrunner/local/petrunner" ] && her install || fail "NixOS: own build not taken"
 echo "get.sh: ok"

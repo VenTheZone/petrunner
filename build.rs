@@ -1,6 +1,8 @@
 use std::{env, fmt::Write, fs, path::Path};
 
 fn main() {
+    println!("cargo::rerun-if-changed=icon/petrunner.rc");
+    if env::var("CARGO_CFG_WINDOWS").is_ok() { embed_resource::compile("icon/petrunner.rc", embed_resource::NONE).manifest_required().expect("her icon"); }
     let art = Path::new(&env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("netrunner/art");
     let mut names: Vec<String> = ["parts", "parts/chibi", "whale", "whale/chibi", "."].iter().flat_map(|folder| {
         println!("cargo::rerun-if-changed={}", art.join(folder).display());

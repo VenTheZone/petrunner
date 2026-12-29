@@ -1,8 +1,10 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod draw;
+#[cfg(target_os = "linux")]
+mod launcher;
 mod mic;
 mod pet;
-#[cfg_attr(windows, path = "press_windows.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "press_none.rs")]
 mod press;
 mod voice;
 mod window;
@@ -57,6 +59,7 @@ const USAGE: &str = "usage: petrunner [size N] [figure puppet|chibi] [see-throug
        petrunner link HARNESS      (what a harness's plugin starts)
        petrunner freebuff on|off|status|add-hooks|remove-hooks
        petrunner mic freebuff      (press Freebuff's own microphone button once)
+       petrunner launcher          (Linux: put her into the app launcher)
 size: her height, 80 to 1000. see-through: how much of her is there, 25 to 100. volume: 0 to 100.";
 
 fn she(asked: Asked) -> Result<(), String> {
@@ -69,12 +72,27 @@ fn she(asked: Asked) -> Result<(), String> {
     if asked.quit { said.push(Said::Quit); }
     if said.is_empty() { said.push(Said::Set(Change { hidden: Some(false), ..Change::default() })); }
     let folder = door::folder();
+    #[cfg(target_os = "macos")]
+    let mut apart = (std::os::unix::process::parent_id() != 1).then(|| std::env::current_exe().ok().filter(|exe| link::bundle(exe).is_some())).flatten();
+    #[cfg(target_os = "macos")]
+    let opening = apart.is_some();
     for attempt in 0.. {
         if !asked.linked && link::tell(&said)? { return Ok(()); }
         let only_hide = asked.change == Change { hidden: Some(true), ..Change::default() };
         let only_for_her = (asked.quiet || asked.talk.is_some() || asked.copy) && asked.change == Change::default();
         if asked.quit || only_hide || only_for_her { println!("petrunner: she is not running"); return Ok(()); }
         if asked.connect.is_some() { return Err("she is not running".into()); }
+        #[cfg(target_os = "macos")]
+        if let Some(exe) = apart.take() {
+            let words: Vec<String> = std::env::args().skip(1).collect();
+            link::start_her(&exe, &words.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| format!("she could not be opened: {}", e.kind()))?;
+        }
+        #[cfg(target_os = "macos")]
+        if opening {
+            if attempt == 200 { break; }
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
         if let Some(door) = door::Door::open(&folder)? {
             let path = config_folder().map(|folder| folder.join("settings.json"));
             let mut settings = path.as_deref().map(Settings::load).unwrap_or_default();
@@ -93,7 +111,7 @@ fn she(asked: Asked) -> Result<(), String> {
         if attempt == 200 { break; }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err("another of her holds the door and does not answer".into())
+    Err(if cfg!(target_os = "macos") { "she does not answer" } else { "another of her holds the door and does not answer" }.into())
 }
 
 #[cfg(unix)]
@@ -146,6 +164,11 @@ fn main() -> ExitCode {
             Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
         },
         ["settings"] => return settings(),
+        #[cfg(target_os = "linux")]
+        ["launcher"] => return match launcher::add() {
+            Ok(said) => { println!("{said}"); ExitCode::SUCCESS }
+            Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
+        },
         _ => {}
     }
     let asked = match asked(&words) {

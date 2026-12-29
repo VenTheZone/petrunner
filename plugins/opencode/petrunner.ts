@@ -5,6 +5,7 @@ import { basename, isAbsolute, join } from "node:path"
 
 const VERSION = "0.2.0"
 const WIN = process.platform === "win32"
+const MAC = process.platform === "darwin"
 const ENV = WIN
   ? /^(SYSTEMROOT|SYSTEMDRIVE|WINDIR|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|TMP|PATH|LANG|LANGUAGE|(LC|VK|WGPU)_.*)$/i
   : /^(HOME|PATH|LANG|LANGUAGE|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|LD_LIBRARY_PATH|FONTCONFIG_FILE|FONTCONFIG_PATH|(LC|XDG|VK|WGPU|PULSE|PIPEWIRE|ALSA)_.*)$/
@@ -28,7 +29,7 @@ const folder = () => {
 }
 const installed = () => {
   const base = folder()
-  return base ? ["local", VERSION].map((at) => join(base, at, WIN ? "petrunner.exe" : "petrunner")).find((program) => {
+  return base ? ["local", VERSION].map((at) => join(base, at, MAC && at === VERSION ? "Petrunner.app/Contents/MacOS" : "", WIN ? "petrunner.exe" : "petrunner")).find((program) => {
     try { accessSync(program, constants.X_OK); return statSync(program).isFile() } catch { return false }
   }) : undefined
 }

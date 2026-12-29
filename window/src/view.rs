@@ -324,7 +324,7 @@ impl View {
                 cx.listener(|view, &i: &usize, _, cx| view.change(Change { speaker: Some(if i == 0 { Speaker::Voice4 } else { Speaker::Light }), ..Change::default() }, cx)), window, cx);
             which.child(which_one).child(note("Voice 4 needs a graphics card with Vulkan. Light speaks when it cannot."))
         } else {
-            which.child(words("Light")).child(note(if cfg!(windows) { "Voice 4 is not there on Windows yet." } else { "Voice 4 is offered once its files are there: get-voices.sh voice4, in her folder, loads them." }))
+            which.child(words("Light")).child(note(if cfg!(windows) { "Voice 4 is not there on Windows yet." } else if cfg!(target_os = "macos") { "Voice 4 is not there on the Mac yet." } else { "Voice 4 is offered once its files are there: get-voices.sh voice4, in her folder, loads them." }))
         });
         let volume = ui::slider(&self.volume, "Volume".into(), &self.scroll, window, cx);
         columns[1].push(card("Volume").child(div().font_family(MONO).text_size(px(BODY)).text_color(ink(YELLOW)).child(format!("{} %", how.volume))).child(volume));
@@ -466,10 +466,10 @@ impl View {
                 button(format!("listen-{id}"), "Listen to this one", Kind::Plain, Some(&self.scroll), window, cx).aria_label(SharedString::from(format!("Listen to {name}")))
                     .on_click(cx.listener(move |view, _, _, cx| { let next = view.model.connect(to.clone(), Instant::now()); view.send(next); cx.notify(); }))
             });
-            let linux_only = cfg!(windows) && id == "freebuff";
+            let linux_only = !cfg!(target_os = "linux") && id == "freebuff";
             let honest = without_it(&id).filter(|_| !is && !linux_only);
             card(name.clone()).child(status).children(honest.map(note))
-                .children((id == "freebuff").then(|| note(if linux_only { "Not on Windows yet: she works with Freebuff on Linux only." } else { "Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff." })))
+                .children((id == "freebuff").then(|| note(if linux_only && cfg!(windows) { "Not on Windows yet: she works with Freebuff on Linux only." } else if linux_only { "Not on the Mac yet: she works with Freebuff on Linux only." } else { "Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff." })))
                 .children(choose.map(|b| row().child(b)))
         }).collect();
         let mut columns: Columns = Default::default();

@@ -14,8 +14,14 @@ awk '/^Qwen3-TTS 12Hz 0.6B Base/ || /^In the engine of Voice 4/ {skip = 1} /^In 
   sed -e 's/^What nr-voice and the engine of Voice 4 hold, and what they are given/What nr-voice holds, and what it is given/' \
     -e 's/in LICENSE at the top of the repository/in LICENSE/' \
     -e 's/given out with either program/given out with it/' >"$stage/NOTICE"
-if [[ $target == *windows* ]]; then
-  sed -i "s/^The C and C++ runtimes and the Vulkan loader are the system's.*/Microsoft's C and C++ runtimes are linked into the programs. The graphics libraries are Windows' own./" "$stage/NOTICE"
+runtimes=
+case $target in
+  *windows*) runtimes="Microsoft's C and C++ runtimes are linked into the programs. The graphics libraries are Windows' own." ;;
+  *apple*) runtimes="The C and C++ runtimes and the graphics libraries are macOS's own." ;;
+esac
+if [ -n "$runtimes" ]; then
+  sed "s/^The C and C++ runtimes and the Vulkan loader are the system's.*/$runtimes/" "$stage/NOTICE" >"$stage/NOTICE.new"
+  mv "$stage/NOTICE.new" "$stage/NOTICE"
 fi
 rm "$stage"/licences/{qwen3-tts,spirv-headers,vulkan-hpp}.txt
 cp "$net/art/LICENSE" "$stage/licences/pictures.txt"
@@ -31,7 +37,8 @@ crates=$(cargo tree --locked -p petrunner -p petrunner-window -e normal,no-proc-
     IFS=$'\t' read -r manifest licence authors < <(jq -r --arg n "$name" --arg v "$version" \
       '.packages[] | select(.name == $n and .version == $v and .source != null) | [(.manifest_path | gsub("\\\\"; "/")), .license // "see its files", (.authors | join(", ")) ] | @tsv' <<<"$meta" | tr -d '\r') || continue
     printf '\n==== %s-%s: %s, https://crates.io/crates/%s ====\n' "$name" "$version" "$licence" "$name"
-    mapfile -t files < <(find "${manifest%/*}" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) | sort)
+    files=()
+    while IFS= read -r f; do files+=("$f"); done < <(find "${manifest%/*}" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) | sort)
     if [ ${#files[@]} -gt 0 ]; then
       for f in "${files[@]}"; do printf '\n-- %s\n' "${f##*/}"; cat "$f"; done
     elif [[ $licence == *Apache-2.0* ]]; then

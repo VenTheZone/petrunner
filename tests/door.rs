@@ -33,7 +33,7 @@ fn a_folder_that_is_not_yours_alone_is_refused() {
     fs::remove_dir_all(&runtime).unwrap();
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn where_she_cannot_start_a_link_says_so() {
     let runtime = std::env::temp_dir().join(format!("pr-nodesk-{}", std::process::id()));

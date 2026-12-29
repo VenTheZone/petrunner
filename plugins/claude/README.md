@@ -4,8 +4,9 @@ A small mod that tells Petrunner, the character on your desktop, what Claude
 Code is doing. She thinks, reads, types and runs along, says when an approval
 waits for you, and cheers or is sorry at the end of a turn.
 
-It needs Claude Code 2.1.336 or newer and a Linux Wayland desktop or Windows 11
-(see the project's README). Where your organisation turns mods off, she cannot connect.
+It needs Claude Code 2.1.336 or newer and a Linux Wayland desktop, a Mac with an
+Apple chip or Windows 11 (see the project's README). Where your organisation
+turns mods off, she cannot connect.
 
 It works in Claude Code in a terminal only. The Claude Desktop app and VS Code
 do not connect today, and `/petrunner` is not there.
@@ -27,6 +28,10 @@ address and licences and asks. Only after you pick **Download** does `get.sh`
 load the archive, compare its SHA-256 with the one written in `get.sh`, and
 unpack it into `~/.local/share/petrunner/<version>/`. A wrong or cut download is
 deleted and nothing is installed.
+
+On a Mac with an Apple chip it is the zip with `Petrunner.app`, unpacked into the
+same folder. A build of your own is linked into place as on Linux. There is
+nothing to load for an Intel Mac.
 
 On Windows `get.ps1` does the same with Windows PowerShell, into
 `%LOCALAPPDATA%\petrunner\<version>\`. A build of your own goes into
@@ -111,8 +116,9 @@ Freebuff first run `petrunner freebuff remove-hooks`.
 ## For who publishes a release
 
 `check/release.sh` makes the Linux archives and prints their sizes and SHA-256; the
-workflow makes the Windows zip and its sum. Set `version`, `url`, `sha256` and
-`size` at the top of `get.sh` and of `get.ps1`. The archive is a
+workflows make the Windows and Mac zips and their sums. Set `version`, `url`,
+`sha256` and `size` at the top of `get.sh` and of `get.ps1`, and `mac_url`,
+`mac_sha256` and `mac_size` in `get.sh`. The Linux archive is a
 `.tar.gz` with `petrunner`, `petrunner-window` and `nr-voice` at its top. While `sha256`
 is empty, nothing is downloaded. `voice4_sha` and `voice4_mb` of
 `get-voices.sh` are for the archive of Voice 4, which goes to the same release.

@@ -1,6 +1,6 @@
 # Petrunner
 
-A character that stands on your Linux or Windows desktop. Drag her where you like, also
+A character that stands on your Linux, Windows or Mac desktop. Drag her where you like, also
 onto another monitor. Clicks beside her go to what is below.
 
 She is fan-made, not from DeepSeek.
@@ -59,6 +59,29 @@ licences. Extract it into `%LOCALAPPDATA%\petrunner\0.2.0` and double-click
 `petrunner.exe`. It is not signed; [the guide](docs/how-to.md#on-windows-by-hand)
 says what Windows asks then.
 
+A Mac with an Apple chip and macOS 14.2 or newer, as a beta:
+`petrunner-0.2.0-aarch64-macos.zip` from the
+[release page](https://github.com/VenTheZone/petrunner/releases) holds
+`Petrunner.app`, with the three programs inside, `get-voices.sh` and the
+licences. Unpack it into `~/.local/share/petrunner/0.2.0`. It is signed for its
+own build only and not notarized;
+[the guide](docs/how-to.md#on-a-mac-by-hand) says what macOS asks then.
+
+## On a Mac
+
+Voice 4, Freebuff, `petrunner mic freebuff` and Intel Macs are not there so far.
+Her settings and the voices lie where Linux has them, `~/.config/petrunner` and
+`~/.local/share/netrunner`. Her door is in `~/.petrunner`. She is on every Space,
+but not over a program that fills the screen, and her microphone stays closed
+there. Started from a terminal or by a plugin she is opened by macOS, so that the
+question for the microphone is hers and not the terminal's. What follows is
+written for Linux where it names Wayland or Linux paths.
+
+GitHub's Macs build her, pack the zip and try her from it, the microphone and
+the voice in her window with stand-ins. A real microphone or loudspeaker, the
+question for the microphone, several monitors, a full-screen program, Gatekeeper
+and a person using her have not been tried.
+
 ## On Windows
 
 Voice 4, Freebuff and `petrunner mic freebuff` are Linux only so far. The voices
@@ -80,7 +103,8 @@ with `zwlr_data_control`.
 
 ## Build and start
 
-This is for Linux. How Windows is built stands in `.github/workflows/windows.yml`.
+This is for Linux. How Windows and the Mac are built stands in
+`.github/workflows/windows.yml` and `mac.yml`.
 
 The folder `netrunner` holds what she shares with Netrunner, a project of the
 same author: the crate `her` moves and draws the character, the crate `rules`

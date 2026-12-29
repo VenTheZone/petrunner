@@ -1,7 +1,7 @@
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn look() -> (bool, bool) {
     const LOOK: &str = "org.freedesktop.appearance";
     let ask = |space: &str, key: &str| {
@@ -26,4 +26,13 @@ pub fn look() -> (bool, bool) {
         if SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) == 0 { moves = 1; }
     }
     (light == 0, moves == 0)
+}
+
+#[cfg(target_os = "macos")]
+pub fn look() -> (bool, bool) {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let style = NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleInterfaceStyle"));
+    let dark = style.is_some_and(|style| style.to_string() == "Dark");
+    let calm = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    (dark, calm)
 }
