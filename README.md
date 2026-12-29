@@ -5,10 +5,11 @@ onto another monitor. Clicks beside her go to what is below.
 
 She is fan-made, not from DeepSeek.
 
-[![Petrunner waves from the corner of a desktop](docs/showcase.jpg)](docs/showcase.mp4)
+![Petrunner waves, shows what a coding agent does, listens, and tells jokes](docs/showcase.webp)
 
-The picture opens the film, 2:43 with sound. Yellow notes in it mark what was
-not built when it was made. The Anime style still is not.
+[The same film with sound](https://github.com/VenTheZone/petrunner/raw/main/docs/showcase.mp4)
+(2:43, 9.6 MB). The coding agent in it is pretend, and the Anime style is not
+built yet.
 
 It is young. She shows what a coding agent does: when it thinks, works, waits
 for you, is done or has failed. With her voice on she reads its answers aloud,
