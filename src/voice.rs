@@ -548,7 +548,8 @@ done"#);
         std::fs::write(files.voice4.join("libnr-voice4.so"), "").unwrap();
         voice.off();
         said(2);
-        assert!(read("args").ends_with(&format!("--raised --voice4 {}\n", files.voice4.display())), "{}", read("args"));
+        let with = if cfg!(target_os = "linux") { format!("--raised --voice4 {}\n", files.voice4.display()) } else { "speech --raised\n".into() };
+        assert!(read("args").ends_with(&with), "{}", read("args"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
