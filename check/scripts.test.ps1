@@ -33,8 +33,11 @@ import http.server, sys, pathlib, time
 www = pathlib.Path(sys.argv[1])
 winner = pathlib.Path(sys.argv[2])
 class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
     def do_GET(self):
-        print(self.path, file=sys.stderr, flush=True)
+        with open(sys.argv[3], "a") as asked:
+            print(self.path, file=asked)
         _, how, name = self.path.split("/")
         if how == "race":
             winner.mkdir(parents=True)
@@ -59,7 +62,7 @@ s.serve_forever()
 if ($LASTEXITCODE -ne 0) { throw 'no test archives' }
 $portFile = Join-Path $t 'port'
 $asked = Join-Path $t 'asked'
-$server = Start-Process $python -ArgumentList '-I', "`"$serve`"", "`"$www`"", "`"$into`"" -RedirectStandardOutput $portFile -RedirectStandardError $asked -PassThru
+$server = Start-Process $python -ArgumentList '-I', "`"$serve`"", "`"$www`"", "`"$into`"", "`"$asked`"" -RedirectStandardOutput $portFile -PassThru
 
 function Fail($what) { throw "FAIL: $what" }
 function Sum($name) { (Get-FileHash -LiteralPath (Join-Path $www $name) -Algorithm SHA256).Hash.ToLower() }
@@ -81,7 +84,7 @@ function Run([string[]]$words, $typed = '') {
 }
 function Files { @(Get-ChildItem -LiteralPath $local -Recurse -Force | Where-Object { -not $_.PSIsContainer }) }
 function Leftovers { @(Get-ChildItem -LiteralPath $local -Recurse -Force -Filter '.new.*') }
-function Reset { if (Test-Path -LiteralPath $local) { Remove-Item -LiteralPath $local -Recurse -Force }; New-Item -ItemType Directory -Path $local | Out-Null; Set-Content -LiteralPath $asked -Value $null -ErrorAction SilentlyContinue }
+function Reset { if (Test-Path -LiteralPath $local) { Remove-Item -LiteralPath $local -Recurse -Force }; New-Item -ItemType Directory -Path $local | Out-Null; Set-Content -LiteralPath $asked -Value $null }
 function Asked { @(Get-Content -LiteralPath $asked -ErrorAction SilentlyContinue | Where-Object { $_ -match '^/' }) }
 
 $saved = $env:LOCALAPPDATA
@@ -121,7 +124,7 @@ try {
   if (@(Get-ChildItem -LiteralPath $base -Force).Count -ne 1) { Fail 'right sum: left something beside it' }
   $r = Run 'find'
   if ($r.code -ne 0 -or -not $r.out.Trim().EndsWith('petrunner.exe') -or -not $r.out.Contains([string][char]0xEB)) { Fail "right sum: not found: $($r.out)" }
-  Set-Content -LiteralPath $asked -Value $null -ErrorAction SilentlyContinue
+  Set-Content -LiteralPath $asked -Value $null
   $r = Run 'install'
   if ($r.code -ne 0 -or (Asked)) { Fail 'already there: complains or downloads' }
 

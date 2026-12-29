@@ -4010,10 +4010,12 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 name = "petrunner"
 version = "0.2.0"
 dependencies = [
+ "block2 0.6.2",
  "cosmic-text",
  "cpal",
  "data-encoding",
  "dispatch2",
+ "embed-resource",
  "futures",
  "image-webp",
  "libc",
@@ -4041,6 +4043,7 @@ name = "petrunner-window"
 version = "0.2.0"
 dependencies = [
  "async-channel",
+ "embed-resource",
  "gpui",
  "gpui-base",
  "gpui_platform",

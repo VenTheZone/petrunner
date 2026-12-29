@@ -341,7 +341,7 @@ mod mac {
 
         desk.say("figure puppet");
         desk.shown("Petrunner");
-        desk.say("settings");
+        let mut window = desk.command(&her, "settings").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         desk.shown("Petrunner settings");
         desk.wait(Duration::from_secs(5));
         desk.keep("settings");
@@ -351,6 +351,7 @@ mod mac {
         assert_eq!(windows("Petrunner settings").len(), 1, "one settings window");
         assert!(Command::new("kill").arg(first[0].pid.to_string()).status().unwrap().success());
         desk.gone("Petrunner settings");
+        let _ = window.wait();
         println!("settings window: ok");
 
         desk.say("quit");

@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod draw;
+#[cfg(target_os = "linux")]
+mod launcher;
 mod mic;
 mod pet;
 #[cfg_attr(not(target_os = "linux"), path = "press_none.rs")]
@@ -57,6 +59,7 @@ const USAGE: &str = "usage: petrunner [size N] [figure puppet|chibi] [see-throug
        petrunner link HARNESS      (what a harness's plugin starts)
        petrunner freebuff on|off|status|add-hooks|remove-hooks
        petrunner mic freebuff      (press Freebuff's own microphone button once)
+       petrunner launcher          (Linux: put her into the app launcher)
 size: her height, 80 to 1000. see-through: how much of her is there, 25 to 100. volume: 0 to 100.";
 
 fn she(asked: Asked) -> Result<(), String> {
@@ -161,6 +164,11 @@ fn main() -> ExitCode {
             Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
         },
         ["settings"] => return settings(),
+        #[cfg(target_os = "linux")]
+        ["launcher"] => return match launcher::add() {
+            Ok(said) => { println!("{said}"); ExitCode::SUCCESS }
+            Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
+        },
         _ => {}
     }
     let asked = match asked(&words) {

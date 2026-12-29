@@ -40,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: icon
-          path: dist/icon.png
+          path: dist/stage/Petrunner.app/Contents/Resources/petrunner.icns
 
   tests:
     runs-on: macos-latest

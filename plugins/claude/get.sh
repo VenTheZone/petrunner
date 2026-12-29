@@ -41,7 +41,8 @@ case ${1:-} in
   info)
     [ ! -e "$nixos" ] || { echo "$own"; exit 3; }
     [ -n "$sha256" ] || { echo "$none Build Petrunner yourself and link the program to $base/local/petrunner (see the plugin's README)."; exit 3; }
-    echo "Petrunner $version for $system, $size, from $url into $base/$version. $licences" ;;
+    if [ -n "$mac" ]; then entry=; else entry=", with an entry in your app launcher"; fi
+    echo "Petrunner $version for $system, $size, from $url into $base/$version$entry. $licences" ;;
   install)
     [ ! -e "$nixos" ] || find_her >/dev/null || die "$own"
     [ -n "$sha256" ] || die "$none"
@@ -57,6 +58,7 @@ case ${1:-} in
     if [ -n "$mac" ]; then unpack=(ditto -x -k "$new/archive" "$new/program"); else unpack=(tar -xzf "$new/archive" -C "$new/program"); fi
     "${unpack[@]}" 2>/dev/null && [ -x "$new/program/$program" ] || die "The archive holds no program. Nothing was installed."
     if [ -n "$mac" ]; then put=(perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' --); else put=(mv -T); fi
-    "${put[@]}" "$new/program" "$base/$version" 2>/dev/null || { find_her >/dev/null && exit 0; die "$base/$version is in the way. Remove it and try again."; } ;;
+    "${put[@]}" "$new/program" "$base/$version" 2>/dev/null || { find_her >/dev/null && exit 0; die "$base/$version is in the way. Remove it and try again."; }
+    [ -n "$mac" ] || "$base/$version/petrunner" launcher >/dev/null 2>&1 || true ;;
   *) die "usage: get.sh find|info|install" ;;
 esac

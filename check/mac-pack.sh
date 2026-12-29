@@ -17,12 +17,11 @@ version=$(cd "$here" && cargo metadata --format-version 1 --locked --no-deps | j
 
 icons=$out/petrunner.iconset
 mkdir -p "$icons"
-sips -s format png "$net/art/whale/chibi/whale-3.webp" --out "$out/icon.png" >/dev/null
-sips --padToHeightWidth 1100 1100 "$out/icon.png" >/dev/null
-for size in 16 32 128 256 512; do
-  sips -z $size $size "$out/icon.png" --out "$icons/icon_${size}x$size.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$out/icon.png" --out "$icons/icon_${size}x$size@2x.png" >/dev/null
+for size in 16 32 128 256; do
+  sips -z $size $size "$here/icon/petrunner.png" --out "$icons/icon_${size}x$size.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$here/icon/petrunner.png" --out "$icons/icon_${size}x$size@2x.png" >/dev/null
 done
+cp "$here/icon/petrunner.png" "$icons/icon_512x512.png"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/petrunner.icns"
 
 cat >"$app/Contents/Info.plist" <<END

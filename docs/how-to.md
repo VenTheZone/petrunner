@@ -35,6 +35,11 @@ Then type `/petrunner` and pick **Download**. She appears on your desktop.
 The third line prints a sum. Compare it with the one on the
 [release page](https://github.com/VenTheZone/petrunner/releases).
 
+To have her in your app launcher, with her own icon (**Download** in Claude Code
+does this for you):
+
+    ./petrunner launcher
+
 If she does not appear, look at [the packages she needs](../README.md#download).
 
 So that the word `petrunner` works in every terminal, whichever way you got her:
@@ -185,7 +190,8 @@ You can never approve anything by voice. That always happens on your screen.
 On Linux, if you use Freebuff, first run `petrunner freebuff remove-hooks`. Then:
 
     petrunner quit
-    rm -r ~/.local/share/petrunner ~/.config/petrunner ~/.local/bin/petrunner
+    rm -r ~/.local/share/petrunner ~/.config/petrunner
+    rm -f ~/.local/bin/petrunner ~/.local/share/applications/petrunner.desktop
 
 On Windows, choose **Quit** in her menu and delete the folders
 `%LOCALAPPDATA%\petrunner` and `%APPDATA%\petrunner` (paste each into the address

@@ -1,4 +1,5 @@
 use super::*;
+use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
@@ -48,6 +49,22 @@ pub struct Sys { mtm: MainThreadMarker, wins: [Surface; 3], mons: Vec<Mon>, poll
 enum Ev { Press(Button, (i32, i32)), Move((i32, i32)), Release, Enter, Leave, Reopen }
 thread_local! { static TOLD: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) }; }
 fn tell(what: Ev) { TOLD.with_borrow_mut(|all| all.push(what)); }
+
+struct Shape { window: Retained<NSPanel>, at: Vec<Rect>, takes: bool }
+thread_local! { static SHAPE: RefCell<Option<Shape>> = const { RefCell::new(None) }; }
+fn aim(mtm: MainThreadMarker) {
+    if NSEvent::pressedMouseButtons() != 0 { return; }
+    let at = pointer(mtm);
+    let crossed = SHAPE.with_borrow_mut(|shape| {
+        let shape = shape.as_mut()?;
+        let takes = shape.at.iter().any(|r| r.holds(at));
+        if takes == shape.takes { return None; }
+        shape.takes = takes;
+        shape.window.setIgnoresMouseEvents(!takes);
+        Some(takes)
+    });
+    if let Some(on) = crossed { tell(if on { Ev::Enter } else { Ev::Leave }); wake(); }
+}
 static ASKED_TO_GO: AtomicBool = AtomicBool::new(false);
 
 fn top(mtm: MainThreadMarker) -> f64 { NSScreen::screens(mtm).firstObject().map_or(0., |main| main.frame().size.height) }
@@ -208,6 +225,8 @@ impl Win {
             }
             surface.shown = shown;
         }
+        let at = if shown[HER] { self.outline.iter().map(|r| Rect { x: r.x + hers.x, y: r.y + hers.y, ..*r }).collect() } else { vec![] };
+        SHAPE.with_borrow_mut(|shape| if let Some(shape) = shape { shape.at = at; });
         if shown[SIGN_AT] && self.sys.wins[SIGN_AT].window.isOnActiveSpace() && std::mem::take(&mut self.listen.ask) { self.sign_seen(); }
         Ok(())
     }
@@ -261,7 +280,10 @@ pub fn run(settings: Settings, path: Option<PathBuf>, door: Door, linked: bool, 
     app.finishLaunching();
     on_term();
     let art = art(settings.figure, false)?;
-    let wins = std::array::from_fn(|i| surface(mtm, TITLES[i], NSFloatingWindowLevel + i as isize));
+    let wins: [Surface; 3] = std::array::from_fn(|i| surface(mtm, TITLES[i], NSFloatingWindowLevel + i as isize));
+    wins[HER].window.setIgnoresMouseEvents(true);
+    SHAPE.set(Some(Shape { window: wins[HER].window.clone(), at: vec![], takes: false }));
+    let _watch = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved | NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp, &RcBlock::new(move |_| aim(mtm)));
     let (looks, looked) = tx();
     let (told, tells) = tx();
     let (mics, mic_tells) = tx();
@@ -279,6 +301,7 @@ pub fn run(settings: Settings, path: Option<PathBuf>, door: Door, linked: bool, 
         objc2::rc::autoreleasepool(|_| {
             let next = POLL.saturating_sub(win.sys.polled.elapsed());
             pump(&app, win.due().map_or(next, |due| due.min(next)));
+            aim(mtm);
             for event in TOLD.take() { win.took_place(event); }
             for said in hears.try_iter() { win.door(said); }
             for answer in looked.try_iter() { win.look(answer); }
