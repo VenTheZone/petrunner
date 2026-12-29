@@ -1,12 +1,16 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod draw;
+#[cfg_attr(windows, path = "mic_windows.rs")]
 mod mic;
 mod pet;
+#[cfg_attr(windows, path = "press_windows.rs")]
 mod press;
+#[cfg_attr(windows, path = "voice_windows.rs")]
 mod voice;
 mod window;
 
-use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, art, config_folder, door, freebuff, link, words};
-use std::os::unix::process::CommandExt;
+use petrunner::art;
+use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, config_folder, door, freebuff, link, words};
 use std::process::ExitCode;
 use std::time::Duration;
 use words::{Change, Said};
@@ -90,9 +94,33 @@ fn she(asked: Asked) -> Result<(), String> {
     Err("another of her holds the door and does not answer".into())
 }
 
+#[cfg(unix)]
+fn settings() -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let why = link::settings_window().map(|window| std::process::Command::new(window).exec()).unwrap_or_else(|e| e);
+    eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
+    ExitCode::FAILURE
+}
+#[cfg(windows)]
+fn settings() -> ExitCode {
+    eprintln!("petrunner: not yet on Windows: the settings window");
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
+    #[cfg(unix)]
     unsafe { libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }) };
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
     let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
+    #[cfg(windows)]
+    if !words.iter().any(|w| w == "--linked") {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["help" | "--help" | "-h", ..] => { println!("{USAGE}"); return ExitCode::SUCCESS; }
         ["about"] => { println!("{ABOUT}"); return ExitCode::SUCCESS; }
@@ -107,11 +135,7 @@ fn main() -> ExitCode {
             Ok(button) => { println!("petrunner: pressed \"{button}\" in Freebuff"); ExitCode::SUCCESS }
             Err(why) => { eprintln!("petrunner: {why}"); ExitCode::FAILURE }
         },
-        ["settings"] => {
-            let why = link::settings_window().map(|window| std::process::Command::new(window).exec()).unwrap_or_else(|e| e);
-            eprintln!("petrunner: {}", if why.kind() == std::io::ErrorKind::NotFound { link::NO_WINDOW.to_string() } else { format!("the settings window: {}", why.kind()) });
-            return ExitCode::FAILURE;
-        }
+        ["settings"] => return settings(),
         _ => {}
     }
     let asked = match asked(&words) {

@@ -4023,6 +4023,8 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wgpu",
+ "windows-sys 0.61.2",
  "zbus 5.19.0",
 ]
 
