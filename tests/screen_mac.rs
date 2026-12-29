@@ -216,7 +216,7 @@ mod mac {
 
         let mtm = MainThreadMarker::new().expect("the main thread");
         let nsapp = NSApplication::sharedApplication(mtm);
-        nsapp.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         nsapp.finishLaunching();
         let screen = NSScreen::screens(mtm).firstObject().expect("a screen");
         let (full, free) = (screen.frame(), screen.visibleFrame());
@@ -231,8 +231,6 @@ mod mac {
         let her = app.join("Contents/MacOS/petrunner");
         let mut desk = Desk { mtm, app: nsapp, ground, clicks: 0, home: home.clone(), out, her: her.clone(), width: full.size.width };
         desk.ground(GREEN);
-        let top = full.size.height - free.origin.y - free.size.height;
-        let bottom = full.size.height - free.origin.y;
 
         let about = desk.say("about");
         assert!(about.contains("Petrunner 0."), "{about}");
@@ -244,6 +242,9 @@ mod mac {
         let w = desk.shown("Petrunner");
         desk.wait(Duration::from_secs(3));
         her_own(w.pid, "opened");
+        desk.keep("opened");
+        let now = NSScreen::screens(mtm).firstObject().expect("a screen").visibleFrame();
+        let (top, bottom) = (full.size.height - now.origin.y - now.size.height, full.size.height - now.origin.y);
         assert!((w.y + w.h - bottom).abs() <= 1., "on the lower edge of what is free: {w:?} {bottom}");
         assert!(w.y >= top, "{w:?}");
         let running = NSRunningApplication::runningApplicationWithProcessIdentifier(w.pid).expect("she is a program of the desktop");
