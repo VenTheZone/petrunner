@@ -167,7 +167,7 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     await sleep(200)
     p.emit("agent_start")
     const start = Date.now()
-    for (let i = 0; i < 40000; i++) p.emit("tool_execution_start", tool(i % 2 ? "read" : "bash", "t" + i))
+    for (let i = 0; i < 80000; i++) p.emit("tool_execution_start", tool(i % 2 ? "read" : "bash", "t" + i))
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
     assert.equal(w.runs().length, mode === "missing" ? 0 : 1, mode + ": no retries")

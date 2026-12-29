@@ -32,7 +32,7 @@ mod mac {
         }
     }
 
-    struct Desk { mtm: MainThreadMarker, app: Retained<NSApplication>, ground: Retained<NSWindow>, clicks: usize, home: PathBuf, out: PathBuf, her: PathBuf, width: f64 }
+    struct Desk { mtm: MainThreadMarker, app: Retained<NSApplication>, ground: Retained<NSWindow>, clicks: usize, home: PathBuf, out: PathBuf, her: PathBuf, width: f64, failed: Vec<String> }
 
     fn number(of: &NSDictionary<NSString, AnyObject>, key: &str) -> Option<f64> {
         of.objectForKey(&NSString::from_str(key))?.downcast::<NSNumber>().ok().map(|n| n.doubleValue())
@@ -150,6 +150,14 @@ mod mac {
             self.wait(Duration::from_millis(500));
         }
 
+        fn check(&mut self, holds: bool, what: String) {
+            if !holds {
+                eprintln!("FAIL: {what}");
+                self.keep(&format!("fail-{}", self.failed.len()));
+                self.failed.push(what);
+            }
+        }
+
         fn command(&self, program: &Path, words: &str) -> Command {
             let mut command = Command::new(program);
             command.args(words.split_whitespace()).env_clear().env("HOME", &self.home).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").stdin(Stdio::null());
@@ -229,7 +237,7 @@ mod mac {
         nsapp.activateIgnoringOtherApps(true);
 
         let her = app.join("Contents/MacOS/petrunner");
-        let mut desk = Desk { mtm, app: nsapp, ground, clicks: 0, home: home.clone(), out, her: her.clone(), width: full.size.width };
+        let mut desk = Desk { mtm, app: nsapp, ground, clicks: 0, home: home.clone(), out, her: her.clone(), width: full.size.width, failed: vec![] };
         desk.ground(GREEN);
 
         let about = desk.say("about");
@@ -258,14 +266,20 @@ mod mac {
 
         let with = desk.picture();
         let (on, beside) = on_and_beside(&with, &empty, w);
-        assert_eq!(desk.click(beside, false), 1, "a click beside her reaches what is below, at {beside:?}");
-        assert_eq!(desk.click(on, false), 0, "a click on her does not, at {on:?}");
-        assert_eq!(front(), below, "a click on her takes no focus");
+        let clear = desk.click((100., 200.), false);
+        desk.check(clear == 1, format!("the window below counts a click far from her: {clear}"));
+        let corner = desk.click((w.x + 2., w.y + 2.), false);
+        desk.check(corner == 1, format!("a click in the clear corner of her window reaches what is below: {corner}"));
+        let near = desk.click(beside, false);
+        desk.check(near == 1, format!("a click beside her reaches what is below, at {beside:?}: {near}"));
+        let at = desk.click(on, false);
+        desk.check(at == 0, format!("a click on her does not, at {on:?}: {at}"));
+        desk.check(front() == below, format!("a click on her takes no focus: {below} then {}", front()));
         println!("clicks: ok");
 
         desk.drag(on, (on.0 - 300., on.1 - 100.));
         let moved = desk.shown("Petrunner");
-        assert!((moved.x - (w.x - 300.)).abs() <= 2. && moved.y == w.y, "{w:?} {moved:?}");
+        desk.check((moved.x - (w.x - 300.)).abs() <= 2. && moved.y == w.y, format!("dragged: {w:?} {moved:?}"));
         let kept = home.join(".config/petrunner/settings.json");
         assert!(fs::read_to_string(&kept).unwrap().contains("\"place\":["), "{}", kept.display());
         println!("drag: ok");
@@ -274,7 +288,7 @@ mod mac {
         desk.click(on, true);
         let menu = desk.shown("Petrunner card");
         desk.keep("menu");
-        assert!(menu.x >= moved.x + moved.w || menu.x + menu.w <= moved.x, "beside her: {menu:?} {moved:?}");
+        desk.check(menu.x >= moved.x + moved.w || menu.x + menu.w <= moved.x, format!("the menu is beside her: {menu:?} {moved:?}"));
         desk.click(on, true);
         desk.gone("Petrunner card");
         println!("menu: ok");
@@ -298,8 +312,10 @@ mod mac {
         let small = desk.shown("Petrunner");
         let shot = desk.picture();
         let (on, beside) = on_and_beside(&shot, &empty, small);
-        assert_eq!(desk.click(beside, false), 1, "beside her small self, at {beside:?}");
-        assert_eq!(desk.click(on, false), 0);
+        let near = desk.click(beside, false);
+        desk.check(near == 1, format!("beside her small self, at {beside:?}: {near}"));
+        let at = desk.click(on, false);
+        desk.check(at == 0, format!("on her small self: {at}"));
         desk.drag(on, (full.size.width / 2., full.size.height / 2.));
         let high = desk.shown("Petrunner");
         assert!(high.y + high.h < bottom - 40., "{high:?}");
@@ -365,6 +381,7 @@ mod mac {
         }
         let _ = desk.mtm;
         println!("NOT TRIED: a real microphone or loudspeaker, the question for the microphone, several monitors, a Retina screen unless the scale above is 2, another Space or a full-screen program, reduced motion, Gatekeeper, a person using it");
+        assert!(desk.failed.is_empty(), "{:#?}", desk.failed);
         println!("screen_mac: ok");
     }
 

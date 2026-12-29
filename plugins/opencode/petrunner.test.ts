@@ -195,7 +195,7 @@ test("a child that is missing, dies or does not read holds nothing up", async (t
     if (mode !== "missing") await until(() => w.runs().length === 1)
     await sleep(200)
     const start = Date.now()
-    busy(copy, 40000)
+    busy(copy, 80000)
     await until(() => !copy.pending())
     assert.ok(Date.now() - start < 10000, mode + " took " + (Date.now() - start) + " ms")
     await sleep(200)
