@@ -50,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
-      - run: cargo test --release --locked -p petrunner -p petrunner-window
+      - run: cargo test --release --locked --no-fail-fast -p petrunner -p petrunner-window
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -163,8 +163,10 @@ jobs:
       - working-directory: plugins/opencode
         run: bun test --timeout 60000 ./petrunner.test.ts
       - working-directory: plugins/pi
+        if: always()
         run: bun test --timeout 60000 ./petrunner.test.ts
       - name: the Claude Code mod in Claude Code's own test kit, which needs no login
+        if: always()
         run: |
           if npm install -g @anthropic-ai/claude-code@2.1.358 && claude --version; then
             claude plugin test plugins/claude

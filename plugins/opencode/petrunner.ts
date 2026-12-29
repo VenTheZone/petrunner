@@ -73,6 +73,7 @@ export default {
       let buffer = ""
       next.stdout.setEncoding("utf8")
       next.stdout.on("data", (data: string) => {
+        if (data.length > 500) console.log("DIAG chunk", data.length, buffer.length)
         const lines = (buffer + data).split("\n")
         buffer = lines.pop()!
         if (buffer.length > 32768) return void next.kill("SIGKILL")

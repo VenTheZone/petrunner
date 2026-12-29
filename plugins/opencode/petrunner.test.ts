@@ -402,6 +402,8 @@ test("the child is kept at arm's length", async (t) => {
   await begin(w, w.load())
   assert.deepEqual([w.runs()[0].cwd, w.runs()[0].err], WIN ? [join(process.cwd(), "/").slice(0, 3), ""] : ["/", "/dev/null"])
   await w.say("x".repeat(40000))
+  await sleep(3000)
+  console.log("DIAG", w.runs().length, w.runs()[0].pid, gone(w.runs()[0].pid), execFileSync("ps", ["-ax", "-o", "pid,ppid,stat,command"]).toString().split("\n").filter((l) => l.includes("petrunner")).join(" | "))
   await until(() => gone(w.runs()[0].pid))
 
   const deaf = world(t, { mode: "deaf" })

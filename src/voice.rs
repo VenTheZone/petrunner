@@ -362,7 +362,10 @@ mod tests {
         (Voice::start(files, WAIT, idle, 80, move |h| { let _ = tell.send(h); }), told)
     }
     fn runs(folder: &Path) -> Vec<u32> { std::fs::read_to_string(folder.join("runs")).unwrap_or_default().lines().map(|l| l.parse().unwrap()).collect() }
+    #[cfg(target_os = "linux")]
     fn alive(pid: u32) -> bool { std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) }
+    #[cfg(not(target_os = "linux"))]
+    fn alive(pid: u32) -> bool { Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().is_ok_and(|out| out.stdout.first().is_some_and(|&state| state != b'Z')) }
     #[track_caller]
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
         let begin = Instant::now();
@@ -524,9 +527,11 @@ done"#);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    const WHERE_ERRORS_GO: &str = if cfg!(target_os = "linux") { "readlink /proc/$$/fd/2" } else { "/usr/sbin/lsof -a -p $$ -d 2 -Fn | sed -n 's/^n//p'" };
+
     #[test]
     fn the_child_gets_her_short_environment_no_stderr_the_mood_and_voice_4_when_there() {
-        let (folder, files) = stand_in("given", &format!("d=${{0%/*}}\nenv > \"$d/env\"; readlink /proc/$$/fd/2 > \"$d/errors\"; echo \"$*\" > \"$d/args\"\nexec 3>>\"$d/asked\"\n{}", ANSWERS.replace("do id=", "do echo \"$line\" >&3; id=")));
+        let (folder, files) = stand_in("given", &format!("d=${{0%/*}}\nenv > \"$d/env\"; {WHERE_ERRORS_GO} > \"$d/errors\"; echo \"$*\" > \"$d/args\"\nexec 3>>\"$d/asked\"\n{}", ANSWERS.replace("do id=", "do echo \"$line\" >&3; id=")));
         let (voice, told) = heard(files.clone(), IDLE);
         let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_default();
         let said = |seq| {
