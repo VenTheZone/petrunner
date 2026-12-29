@@ -252,7 +252,10 @@ fn the_program_ends_when_its_parent_dies() {
     assert_eq!(output.next().unwrap().unwrap(), r#"{"ready":true}"#);
     shell.kill().unwrap();
     shell.wait().unwrap();
+    #[cfg(target_os = "linux")]
     let gone = || std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "));
+    #[cfg(not(target_os = "linux"))]
+    let gone = || !Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
     for _ in 0..50 {
         if gone() {
             return;

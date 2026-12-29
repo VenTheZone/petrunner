@@ -33,7 +33,7 @@ $k = Add-Type -PassThru -Name C -Namespace W -MemberDefinition '[DllImport("kern
 [void]$k::FreeConsole()
 Start-Process -FilePath $args[0]
 '@ | Set-Content -LiteralPath $clicker -Encoding Unicode
-function Click($exe) { Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$clicker`"", "`"$exe`"" -Wait }
+function Click($exe) { (Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$clicker`"", "`"$exe`"" -PassThru).WaitForExit() }
 function Say { $out = & $her @args | Out-String; if ($LASTEXITCODE -ne 0) { Fail "petrunner ${args}: $out" }; $out }
 
 try {
