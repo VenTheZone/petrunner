@@ -25,18 +25,22 @@ pub fn search() -> Vec<PathBuf> {
     std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default()
 }
 
+/// A file of the download. On the Mac the scripts lie beside Petrunner.app, not inside it.
+pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
+    let folder = exe.parent()?;
+    let around = folder.ends_with("Contents/MacOS").then(|| folder.ancestors().nth(3)).flatten();
+    [Some(folder), around].into_iter().flatten().map(|folder| folder.join(name)).find(|file| file.is_file())
+}
+
 pub fn checks(exe: &Path, speech: &Path, search: &[PathBuf]) -> Vec<Check> {
-    let beside = exe.parent().unwrap_or(exe);
-    // In the Mac download the script lies beside Petrunner.app, not inside it.
-    let around = beside.ends_with("Contents/MacOS").then(|| beside.ancestors().nth(3)).flatten();
     let check = |name, ok, help: String| Check { name, ok, help };
-    let program = |name: &str| beside.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
+    let program = |name: &str| exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
     let lacking: Vec<&str> = TOOLS.iter().copied().filter(|tool| !search.iter().any(|folder| folder.join(tool).is_file())).collect();
     vec![
         check("Petrunner program", program("petrunner"), "Unpack the whole download again, and keep its files together.".into()),
         check("Voice program", program("nr-voice"), "Only for voice and microphone. nr-voice has to lie beside petrunner: unpack the whole download again.".into()),
-        check("Voice download script", [Some(beside), around].into_iter().flatten().any(|folder| folder.join(SCRIPT).is_file()), format!("Only for voice and microphone. Take {SCRIPT} from the download.")),
-        check("Voice files", MODELS.iter().all(|model| speech.join(model).is_dir()), format!("Only for voice and microphone. Run {SCRIPT} in her folder. It asks before it loads anything.")),
+        check("Voice download script", beside(exe, SCRIPT).is_some(), format!("Only for voice and microphone. Take {SCRIPT} from the download.")),
+        check("Voice files", MODELS.iter().all(|model| speech.join(model).is_dir()), "Only for voice and microphone. The Voice step can load them.".into()),
         check("Download tools", lacking.is_empty(), format!("Only to load the voice files. Install: {}.", lacking.join(", "))),
     ]
 }

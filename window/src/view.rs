@@ -495,6 +495,8 @@ impl View {
             let _ = view.update(cx, |view, cx| {
                 view.busy = None;
                 view.result = Some((job, result));
+                view.checks = found();
+                if matches!(job, Job::Speech | Job::Voice4) { view.send(Some(Said::Get)); }
                 cx.notify();
             });
         }).detach();
@@ -502,7 +504,8 @@ impl View {
 
     fn action(&self, job: Job, key: &'static str, label: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let busy = self.busy == Some(job);
-        let kind = if self.busy.is_some() { Kind::Off } else { Kind::Plain };
+        // The one that works stays a button, so that the keyboard keeps its place for a second try.
+        let kind = if self.busy.is_some() && !busy { Kind::Off } else { Kind::Plain };
         let start = button(key, if busy { "Working…" } else { label }, kind, Some(&self.scroll), window, cx)
             .when(kind != Kind::Off, |b| b.on_click(cx.listener(move |view, _, _, cx| view.install(job, cx))));
         let result = self.result.as_ref().filter(|(j, _)| *j == job).map(|(_, result)| {
@@ -567,23 +570,48 @@ impl View {
         [vec![here.child(row().child(again))], vec![guide]]
     }
 
+    fn is_here(&self, name: &str) -> bool { self.checks.iter().any(|check| check.name == name && check.ok) }
+
+    fn voice_files(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let there = self.is_here("Voice files");
+        let voice4 = cfg!(target_os = "linux") && self.model.now().is_none_or(|how| !how.voice4);
+        let done = |job| words("The files are there. Switch the voice or the microphone on when you want it.").id(if job == Job::Speech { "voices-done" } else { "voice4-done" }).role(Role::Status).text_color(ink(GREEN));
+        let well = |job| self.result.as_ref().is_some_and(|(j, result)| *j == job && result.is_ok());
+        let mut files = card("Voice files").child(note(format!("Into {}. Each download is checked. Keep this window open while it loads.", setup::data().display())));
+        if there && self.busy != Some(Job::Speech) {
+            files = files.child(if well(Job::Speech) { done(Job::Speech) } else { words("Voice and microphone files: found").id("voices-found") });
+        } else {
+            files = files.child(note("Parakeet v2 hears you (NVIDIA, CC BY 4.0). Light speaks (Supertone, OpenRAIL-M: its rules of use hold for you too, huggingface.co/Supertone/supertonic-3). 612 MB to download, 808 MB on disk."));
+            files = files.child(self.action(Job::Speech, "load-voices", "Download, 612 MB", window, cx));
+        }
+        if well(Job::Voice4) && !voice4 {
+            files = files.child(done(Job::Voice4));
+        } else if voice4 {
+            files = files.child(note("Voice 4 needs a graphics card with Vulkan. 921 MB more to download, 993 MB on disk. Model Apache-2.0, engine MIT, voice samples CC BY-NC-SA 4.0: never for money. Do not use her voice to deceive anyone."));
+            files = files.child(self.action(Job::Voice4, "load-voice4", if there { "Download Voice 4, 921 MB" } else { "Download all with Voice 4, 1533 MB" }, window, cx));
+        }
+        files
+    }
+
     fn setup_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
         let how = self.model.shown();
         let (guide, mut columns) = match self.step {
             0 => return self.here(window, cx),
             1 => (guide_card("Connect your agent", ["Install only the plugin you need. Start a new session and send a prompt. Look for Connected.", "You can skip this step. If you only unpacked the app, follow INSTALL.md first so plugins can find her."]),
                 self.connections_page(window, cx)),
-            2 => (guide_card("Her voice is optional", ["She can read the start of each final answer aloud. Her voice files are about 0.6 GB to download.", &format!("To load them, run {} in her folder. It shows sizes and licences and asks first. Then open this window again and switch Voice on.", setup::SCRIPT)]),
-                how.map_or_else(Default::default, |how| self.voice_page(how, false, window, cx))),
+            2 => (guide_card("Her voice is optional", ["She can read the start of each final answer aloud. Nothing is downloaded until you press a button here.", "Once the files are there, switch Voice on."]),
+                // Missing files have their own card here, with the button that loads them.
+                how.filter(|how| how.missing.is_none() || how.voice || !self.is_here("Voice program")).map_or_else(Default::default, |how| self.voice_page(how, false, window, cx))),
             _ => {
                 let mut columns: Columns = Default::default();
                 if let Some(how) = how {
-                    if let Some(why) = &how.missing { columns[1].push(not_there(why)); }
+                    if let Some(why) = how.missing.as_ref().filter(|_| !self.is_here("Voice program")) { columns[1].push(not_there(why)); }
                     if how.missing.is_none() || how.listen { columns[1].push(self.microphone(&how, window, cx)); }
                 }
                 (guide_card("The microphone is optional", ["It stays off until you switch it On here. To test it, hold the button and speak: the bar shows how loud you are.", "Finish keeps what you have chosen."]), columns)
             }
         };
+        if self.step == 2 || (self.step == 3 && !self.is_here("Voice files")) { columns[0].insert(0, self.voice_files(window, cx)); }
         columns[0].insert(0, guide);
         columns
     }
