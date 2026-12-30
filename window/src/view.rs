@@ -1,5 +1,6 @@
 use crate::client::{self, Event};
 use crate::look::*;
+use crate::install::{Job, CLAUDE};
 use crate::model::{Go, Mark, Model, STEPS, go};
 use crate::stage::{self, Stage};
 use crate::ui::{self, Kind, button, card, choices, note, row, words};
@@ -51,6 +52,8 @@ pub struct View {
     refused: Option<SharedString>,
     page: Page,
     step: usize,
+    busy: Option<Job>,
+    result: Option<(Job, Result<String, String>)>,
     checks: Vec<Check>,
     before: Option<bool>,
     unkept: Option<SharedString>,
@@ -113,7 +116,7 @@ impl View {
         let (poses, warning) = Poses::load(config_folder().map(|folder| folder.join("poses.json")));
         let face = art::sticker("whale/chibi/whale-3.webp").ok().and_then(|(pixels, from)| stage::picture(art::shrink(&pixels, from, (197, 240)), 197, 240));
         View {
-            model: Model::default(), out: None, refused: None, page: if setup { Page::Setup } else { Page::Look }, step: 0, checks: found(), before: remembered(), unkept: None, stage: cx.new(|cx| Stage::new(calm, window, cx)), size, see, volume, pose: Pose::default(), numbers,
+            model: Model::default(), out: None, refused: None, page: if setup { Page::Setup } else { Page::Look }, step: 0, busy: None, result: None, checks: found(), before: remembered(), unkept: None, stage: cx.new(|cx| Stage::new(calm, window, cx)), size, see, volume, pose: Pose::default(), numbers,
             poses, said: warning.map(Into::into), name, new_name, renaming: None, deleting: None, testing: false, level: 0, refused_test: None, started: None, start_said: None, scroll: ScrollHandle::new(), face, _typed: typed,
         }
     }
@@ -476,6 +479,53 @@ impl View {
             .children(rows)
     }
 
+    fn install(&mut self, job: Job, cx: &mut Context<Self>) {
+        if self.busy.is_some() { return; }
+        self.busy = Some(job);
+        self.result = None;
+        cx.notify();
+        let (send, done) = async_channel::bounded(1);
+        if let Err(e) = std::thread::Builder::new().name("setup".into()).spawn(move || { let _ = send.send_blocking(job.start()); }) {
+            self.busy = None;
+            self.result = Some((job, Err(e.kind().to_string())));
+            return;
+        }
+        cx.spawn(async move |view, cx| {
+            let result = done.recv().await.unwrap_or_else(|_| Err("Setup stopped. Try again.".into()));
+            let _ = view.update(cx, |view, cx| {
+                view.busy = None;
+                view.result = Some((job, result));
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn action(&self, job: Job, key: &'static str, label: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let busy = self.busy == Some(job);
+        let kind = if self.busy.is_some() { Kind::Off } else { Kind::Plain };
+        let start = button(key, if busy { "Working…" } else { label }, kind, Some(&self.scroll), window, cx)
+            .when(kind != Kind::Off, |b| b.on_click(cx.listener(move |view, _, _, cx| view.install(job, cx))));
+        let result = self.result.as_ref().filter(|(j, _)| *j == job).map(|(_, result)| {
+            let (text, color) = match result { Ok(text) => (text, GREEN), Err(text) => (text, PINK) };
+            words(text.clone()).text_color(ink(color)).id(format!("{key}-result")).role(Role::Status)
+        });
+        let copy = (job == Job::Claude).then(|| button("copy-claude", "Copy command", Kind::Plain, Some(&self.scroll), window, cx)
+            .on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(CLAUDE.into()))));
+        div().flex().flex_col().gap(px(6.)).child(row().child(start).children(copy)).children(result)
+    }
+
+    fn agent(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let (job, key, label, help) = match id {
+            "claude" => (Job::Claude, "install-claude", "Download and install", "Claude Code 2.1.336+ fetches the plugin from GitHub. Or paste this at its prompt:"),
+            "opencode" => (Job::OpenCode, "install-opencode", "Install for OpenCode", "OpenCode 2 only. Adds ~/.config/opencode/plugins/petrunner.ts."),
+            "pi" => (Job::Pi, "install-pi", "Install for Pi", "Interactive Pi only. Adds ~/.pi/agent/extensions/petrunner/index.ts."),
+            "freebuff" if cfg!(target_os = "linux") => (Job::Freebuff, "install-hooks", "Add Desktop hooks", "Adds two command hooks to ~/.agents/hooks.json. Enable both in Settings > Hooks. No chat access."),
+            _ => return None,
+        };
+        Some(div().flex().flex_col().gap(px(6.)).child(note(help)).children((job == Job::Claude).then(|| note(CLAUDE)))
+            .child(self.action(job, key, label, window, cx)))
+    }
+
     fn connections_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
         let how = self.model.shown();
         let connected: &[String] = how.as_ref().map_or(&[], |how| &how.harnesses);
@@ -492,9 +542,10 @@ impl View {
                     .on_click(cx.listener(move |view, _, _, cx| { let next = view.model.connect(to.clone(), Instant::now()); view.send(next); cx.notify(); }))
             });
             let linux_only = !cfg!(target_os = "linux") && id == "freebuff";
-            let honest = without_it(&id).filter(|_| !is && !linux_only);
-            card(name.clone()).child(status).children(honest.map(note))
-                .children((id == "freebuff").then(|| note(if linux_only && cfg!(windows) { "Not on Windows yet: she works with Freebuff on Linux only." } else if linux_only { "Not on the Mac yet: she works with Freebuff on Linux only." } else { "Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff." })))
+            let action = if !is && self.page == Page::Setup { self.agent(&id, window, cx) } else { None };
+            let honest = without_it(&id).filter(|_| !is && !linux_only && action.is_none());
+            card(name.clone()).child(status).children(honest.map(note)).children(action)
+                .children((id == "freebuff" && (linux_only || self.page != Page::Setup)).then(|| note(if linux_only && cfg!(windows) { "Not on Windows yet: she works with Freebuff on Linux only." } else if linux_only { "Not on the Mac yet: she works with Freebuff on Linux only." } else { "Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff." })))
                 .children(choose.map(|b| row().child(b)))
         }).collect();
         let mut columns: Columns = Default::default();
@@ -520,7 +571,7 @@ impl View {
         let how = self.model.shown();
         let (guide, mut columns) = match self.step {
             0 => return self.here(window, cx),
-            1 => (guide_card("Connect your agent", ["Install the plugin of your agent as its card says, then start a new session in it. The card shows Connected.", "Without an agent, go on: she stands on your desktop all the same."]),
+            1 => (guide_card("Connect your agent", ["Install only the plugin you need. Start a new session and send a prompt. Look for Connected.", "You can skip this step. If you only unpacked the app, follow INSTALL.md first so plugins can find her."]),
                 self.connections_page(window, cx)),
             2 => (guide_card("Her voice is optional", ["She can read the start of each final answer aloud. Her voice files are about 0.6 GB to download.", &format!("To load them, run {} in her folder. It shows sizes and licences and asks first. Then open this window again and switch Voice on.", setup::SCRIPT)]),
                 how.map_or_else(Default::default, |how| self.voice_page(how, false, window, cx))),
