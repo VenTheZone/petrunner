@@ -5,6 +5,7 @@ pub mod door;
 pub mod freebuff;
 pub mod link;
 pub mod pose;
+pub mod setup;
 pub mod words;
 
 use serde::{Deserialize, Serialize};

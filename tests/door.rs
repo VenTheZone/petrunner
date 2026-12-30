@@ -51,6 +51,54 @@ fn where_she_cannot_start_a_link_says_so() {
     fs::remove_dir_all(&runtime).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_first_plain_start_opens_setup() {
+    use std::time::{Duration, Instant};
+    let base = std::env::temp_dir().join(format!("pr-first-{}", std::process::id()));
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pr-first-{}", std::process::id()));
+    for folder in [&base, &program] {
+        let _ = fs::remove_dir_all(folder);
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::hard_link(env!("CARGO_BIN_EXE_petrunner"), program.join("petrunner")).unwrap();
+    // The stand-in window is the shell itself: told "setup", it runs the script of that name. No new program is written and then run.
+    std::os::unix::fs::symlink("/bin/sh", program.join("petrunner-window")).unwrap();
+    let start = |name: &str, words: &[&str]| {
+        let home = base.join(name);
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("setup"), "echo setup >> opened\n").unwrap();
+        // No desktop is there, so she ends at once, after what she does on a start.
+        Command::new(program.join("petrunner")).args(words).current_dir(&home)
+            .env_clear().env("HOME", &home).env("XDG_RUNTIME_DIR", &home).env("XDG_CONFIG_HOME", home.join("config"))
+            .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+        home
+    };
+    let opened = |home: &Path| fs::read_to_string(home.join("opened")).map_or(0, |all| all.lines().count());
+
+    let new = start("new", &[]);
+    let begin = Instant::now();
+    while opened(&new) == 0 && begin.elapsed() < Duration::from_secs(10) { std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(opened(&new), 1, "a first start");
+    start("new", &[]);
+
+    let linked = start("linked", &["--linked"]);
+    let command = start("command", &["size", "300"]);
+    fs::create_dir_all(base.join("old/config/petrunner")).unwrap();
+    fs::write(base.join("old/config/petrunner/settings.json"), "{\"size\":260}").unwrap();
+    let old = start("old", &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!([&new, &linked, &command, &old].map(|home| opened(home)), [1, 0, 0, 0]);
+    assert_eq!(fs::read_to_string(old.join("config/petrunner/settings.json")).unwrap(), "{\"size\":260}");
+
+    fs::remove_file(program.join("petrunner-window")).unwrap();
+    let without = start("without", &[]);
+    assert!(!without.join("config/petrunner/setup").exists(), "no window, so it is offered again");
+    fs::remove_dir_all(base).unwrap();
+    fs::remove_dir_all(program).unwrap();
+}
+
 #[cfg(windows)]
 fn program(local: &Path, words: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_petrunner"));

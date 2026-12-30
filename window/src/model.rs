@@ -7,6 +7,13 @@ pub const LATE: Duration = Duration::from_secs(5);
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub enum Mark { #[default] None, Saving, Saved, Failed(String) }
 
+pub const STEPS: [&str; 4] = ["What is here", "Your agent", "Voice", "Microphone"];
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Go { Back, Next, Skip }
+
+/// The step to show next, or whether setup was finished on leaving it.
+pub fn go(at: usize, _go: Go) -> Result<usize, bool> { Ok(at) }
+
 #[derive(Default)]
 pub struct Model {
     now: Option<Now>,
@@ -205,6 +212,14 @@ mod tests {
         assert_eq!(m.mark, Mark::Saved, "a choice of harness or a pose is not a thing that is saved, and leaves the mark");
         assert_eq!(m.pose(None, t), Some(Said::Pose { pose: None }));
         assert_eq!(answer(&mut m, |n| n.posed = false, t), None);
+    }
+
+    #[test]
+    fn setup_goes_forth_and_back_and_is_finished_or_skipped() {
+        let last = STEPS.len() - 1;
+        assert_eq!((go(0, Go::Next), go(2, Go::Back), go(0, Go::Back)), (Ok(1), Ok(1), Ok(0)));
+        assert_eq!(go(last, Go::Next), Err(true), "finished");
+        for at in 0..STEPS.len() { assert_eq!(go(at, Go::Skip), Err(false), "{at}"); }
     }
 
     #[test]
