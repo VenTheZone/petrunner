@@ -4,7 +4,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 
 $version = '0.3.0'
 $url = "https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-x86_64-windows.zip"
-$sha256 = '80bfd87f011e9d0d7404dca3c6d9c4cd84ac3f74d0c58dc1e003d7339f961b00'
+$sha256 = '476e780d704d2f75b18d5e70c92a7a01e0fd20c72f1f697f5d3f1c7ca870d6be'
 $size = 'about 37 MB'
 $licences = 'Code MIT. Pictures CC BY-NC-SA 4.0, non-commercial. Fan-made, not from DeepSeek.'
 $curl = "$env:SystemRoot\System32\curl.exe"

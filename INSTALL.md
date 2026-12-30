@@ -49,8 +49,8 @@ into a shell.
 
 | OS | Helper | SHA-256 of the helper |
 |---|---|---|
-| Linux or macOS | [get.sh](https://raw.githubusercontent.com/VenTheZone/petrunner/v0.3.0/plugins/claude/get.sh) | `959e9575458989aa64c1eb89e41e59744bc52c8ee2ca3791677e3700b8519a70` |
-| Windows | [get.ps1](https://raw.githubusercontent.com/VenTheZone/petrunner/v0.3.0/plugins/claude/get.ps1) | `4ab0e6a5e7de1f162c3bb29c0277573bbdf8b58b65d3818217df15a6584b1b7e` |
+| Linux or macOS | [get.sh](https://raw.githubusercontent.com/VenTheZone/petrunner/v0.3.0/plugins/claude/get.sh) | `49e84d6a0558c09bdfe1cff309ad5e73007e001cbc15ec02d49db248712f3eb9` |
+| Windows | [get.ps1](https://raw.githubusercontent.com/VenTheZone/petrunner/v0.3.0/plugins/claude/get.ps1) | `7226873e67de8694b99afc10cf46a9641c3045b5029dbe41f6e9ccf9c70275d7` |
 
 Use `sha256sum get.sh` on Linux, `shasum -a 256 get.sh` on macOS, or
 `Get-FileHash .\get.ps1 -Algorithm SHA256` on Windows. From that folder, run
