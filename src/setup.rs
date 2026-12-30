@@ -25,10 +25,10 @@ pub fn search() -> Vec<PathBuf> {
     std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default()
 }
 
-/// A file of the download. On the Mac the scripts lie beside Petrunner.app, not inside it.
+/// A file of the download. On the Mac it lies in the app: macOS may start a copy from a folder where nothing is beside it.
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
     let folder = exe.parent()?;
-    let around = folder.ends_with("Contents/MacOS").then(|| folder.ancestors().nth(3)).flatten();
+    let around = folder.ends_with("Contents/MacOS").then(|| folder.with_file_name("Resources"));
     [Some(folder), around].into_iter().flatten().map(|folder| folder.join(name)).find(|file| file.is_file())
 }
 
@@ -137,7 +137,9 @@ mod tests {
         for model in MODELS { std::fs::create_dir_all(base.join("speech").join(model)).unwrap(); }
         assert_eq!(missing(&checks(&exe, &base.join("speech"), &search)), Vec::<&str>::new());
         let in_app = base.join("Petrunner.app/Contents/MacOS/petrunner-window");
-        assert!(!missing(&checks(&in_app, &base.join("speech"), &search)).contains(&"Voice download script"), "it lies beside the app");
+        std::fs::create_dir_all(base.join("Petrunner.app/Contents/Resources")).unwrap();
+        std::fs::write(base.join("Petrunner.app/Contents/Resources").join(script), "").unwrap();
+        assert!(!missing(&checks(&in_app, &base.join("speech"), &search)).contains(&"Voice download script"), "it lies in the app");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

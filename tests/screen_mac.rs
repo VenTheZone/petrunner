@@ -398,6 +398,7 @@ mod mac {
         let setup = desk.shown("Petrunner settings");
         desk.wait(Duration::from_secs(5));
         desk.keep("setup");
+        assert!(app.join("Contents/Resources/get-voices.sh").is_file(), "Setup can load the voices");
         assert!(new.join(".config/petrunner/setup").is_file(), "the first start is remembered");
         assert!(Command::new("kill").arg(setup.pid.to_string()).status().unwrap().success());
         desk.gone("Petrunner settings");

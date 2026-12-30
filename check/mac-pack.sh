@@ -12,7 +12,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$programs"/{petrunner,petrunner-window} "$voice" "$app/Contents/MacOS"
 cp "$here"/{LICENSE,README.md,get-voices.sh} "$stage"
 bash "$here/check/licences.sh" "$stage" aarch64-apple-darwin "$sherpa" "$net"
-cp -R "$stage"/{LICENSE,NOTICE,licences} "$app/Contents/Resources"
+cp -R "$stage"/{LICENSE,NOTICE,licences,get-voices.sh} "$app/Contents/Resources"
 version=$(cd "$here" && cargo metadata --format-version 1 --locked --no-deps | jq -r '.packages[] | select(.name == "petrunner") | .version')
 
 icons=$out/petrunner.iconset
