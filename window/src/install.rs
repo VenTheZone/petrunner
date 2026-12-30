@@ -105,3 +105,24 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn download_only_on_request_and_retry_after_failure() {
+    let dir = env::temp_dir().join(format!("pr speech {}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let exe = dir.join("Petrunner.app/Contents/MacOS/petrunner-window");
+    let script = dir.join(petrunner::setup::SCRIPT);
+    assert!(speech(&exe, false).is_err());
+    fs::write(&script, "exit 1").unwrap();
+    let mut cmd = speech(&exe, false).unwrap();
+    assert_eq!(cmd.get_args().last().unwrap(), "--yes");
+    assert!(!cmd.get_args().any(|arg| arg == "voice4"));
+    assert_eq!(speech(&exe, true).is_ok(), cfg!(target_os = "linux"));
+    assert!(!dir.join("called").exists());
+    assert!(run(&mut cmd).is_err());
+    fs::write(&script, if cfg!(windows) { "Set-Content -Path called -Value $args[0]" } else { "echo \"$1\" > called" }).unwrap();
+    run(&mut speech(&exe, false).unwrap().current_dir(&dir)).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("called")).unwrap().trim(), "--yes");
+    fs::remove_dir_all(dir).unwrap();
+}
