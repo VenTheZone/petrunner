@@ -478,7 +478,7 @@ impl Win {
                 }
                 Some(true) => {
                     let done = match said {
-                        Said::Get => { self.list_mics(); Ok(()) }
+                        Said::Get => { self.missing = self.files.missing(); self.list_mics(); Ok(()) }
                         Said::Talk { end: false } => self.talk(None, false).map_err(String::from),
                         Said::Talk { end: true } => { self.talk_end(); Ok(()) }
                         Said::Test { end: false } => self.talk(Some(id), false).map_err(String::from),
