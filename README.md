@@ -22,8 +22,11 @@ and with her microphone on you can [talk to the agent](#talking-to-her).
 | [Pi](plugins/pi/README.md) | extension |
 | [Freebuff](plugins/freebuff/README.md) | from outside, and she sees less; Linux only |
 
-**New here? [How to use Petrunner](docs/how-to.md)** goes from nothing to talking
-with her, step by step. This page is for looking things up.
+**Want your coding agent to set her up?** Give it [INSTALL.md](INSTALL.md)
+and say “Install Petrunner for me.”
+
+**Doing it yourself?** [How to use Petrunner](docs/how-to.md) goes from nothing
+to talking with her, step by step. This page is for looking things up.
 
 ## Download
 
