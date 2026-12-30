@@ -29,7 +29,7 @@ pub fn search() -> Vec<PathBuf> {
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
     let folder = exe.parent()?;
     let around = folder.ends_with("Contents/MacOS").then(|| folder.with_file_name("Resources"));
-    [Some(folder), around].into_iter().flatten().map(|folder| folder.join(name)).find(|file| file.is_file())
+    [Some(folder.to_path_buf()), around].into_iter().flatten().map(|folder| folder.join(name)).find(|file| file.is_file())
 }
 
 pub fn checks(exe: &Path, speech: &Path, search: &[PathBuf]) -> Vec<Check> {
