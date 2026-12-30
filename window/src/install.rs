@@ -136,7 +136,8 @@ fn download_only_on_request_and_retry_after_failure() {
     let dir = env::temp_dir().join(format!("pr speech {}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let exe = dir.join("Petrunner.app/Contents/MacOS/petrunner-window");
-    let script = dir.join(VOICES);
+    let script = dir.join("Petrunner.app/Contents/Resources").join(VOICES);
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
     assert!(speech(&exe, false).is_err());
     fs::write(&script, if cfg!(windows) { "[Console]::Error.WriteLine('no net'); exit 1" } else { "echo no net >&2; exit 1" }).unwrap();
     let mut cmd = speech(&exe, false).unwrap();

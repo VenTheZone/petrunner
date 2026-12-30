@@ -377,6 +377,7 @@ mod mac {
         desk.ended(w.pid);
         let _ = Command::new("defaults").args(["delete", "-g", "AppleInterfaceStyle"]).status();
 
+        first_start(&mut desk, &app);
         match std::env::var_os("PETRUNNER_STAND_IN") {
             Some(app) => voice_and_microphone(&mut desk, &PathBuf::from(app).canonicalize().expect("the stand-in app")),
             None => println!("NOT TRIED: her voice and her microphone in the window, this needs PETRUNNER_STAND_IN"),
@@ -385,6 +386,32 @@ mod mac {
         println!("NOT TRIED: a real microphone or loudspeaker, the question for the microphone, several monitors, a Retina screen unless the scale above is 2, another Space or a full-screen program, reduced motion, Gatekeeper, a person using it");
         assert!(desk.failed.is_empty(), "{:#?}", desk.failed);
         println!("screen_mac: ok");
+    }
+
+    fn first_start(desk: &mut Desk, app: &Path) {
+        let new = desk.home.with_extension("new");
+        fs::create_dir_all(&new).unwrap();
+        let old = std::mem::replace(&mut desk.home, new.clone());
+        let open = || assert!(Command::new("open").arg("-n").arg("--env").arg(format!("HOME={}", new.display())).arg(app).status().unwrap().success());
+        open();
+        let w = desk.shown("Petrunner");
+        let setup = desk.shown("Petrunner settings");
+        desk.wait(Duration::from_secs(5));
+        desk.keep("setup");
+        assert!(app.join("Contents/Resources/get-voices.sh").is_file(), "Setup can load the voices");
+        assert!(new.join(".config/petrunner/setup").is_file(), "the first start is remembered");
+        assert!(Command::new("kill").arg(setup.pid.to_string()).status().unwrap().success());
+        desk.gone("Petrunner settings");
+        desk.say("quit");
+        desk.ended(w.pid);
+        open();
+        let w = desk.shown("Petrunner");
+        desk.wait(Duration::from_secs(5));
+        assert!(windows("Petrunner settings").is_empty(), "Setup came back on the second start");
+        desk.say("quit");
+        desk.ended(w.pid);
+        desk.home = old;
+        println!("Setup: once, on the first start: ok");
     }
 
     fn linked(desk: &Desk) -> (Child, std::process::ChildStdin, mpsc::Receiver<String>) {

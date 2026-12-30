@@ -11,6 +11,10 @@ when your coding agent needs you, finishes a task or hits an error.
 **Give your coding agent [INSTALL.md](INSTALL.md)** and say "Install Petrunner for me."
 Prefer to [set her up yourself](docs/how-to.md)?
 
+The first start opens **Setup**: it checks what is there, connects your agent,
+loads her voices if you want them and tests your microphone. You can skip it and
+open it again in her settings window.
+
 Drag her to any monitor. Clicks beside her go straight through. Turn on voice
 and she'll read replies aloud. With the mic on, you can [talk to your agent](#talking-to-her).
 
@@ -26,11 +30,11 @@ She's fan-made, not affiliated with DeepSeek.
 ## Download
 
 Linux:
-[petrunner-0.2.0-x86_64-linux.tar.gz](https://github.com/VenTheZone/petrunner/releases/download/v0.2.0/petrunner-0.2.0-x86_64-linux.tar.gz)
+[petrunner-0.3.0-x86_64-linux.tar.gz](https://github.com/VenTheZone/petrunner/releases/download/v0.3.0/petrunner-0.3.0-x86_64-linux.tar.gz)
 holds `petrunner`, `petrunner-window`, `nr-voice`, `get-voices.sh` and the
 licences, and needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04 or later). It
 holds no voice: `./get-voices.sh` loads them, see [Her voice](#her-voice).
-Unpack it into `~/.local/share/petrunner/0.2.0`, where the plugins look for her,
+Unpack it into `~/.local/share/petrunner/0.3.0`, where the plugins look for her,
 and start `./petrunner`. These come from your system:
 
 | For | Debian, Ubuntu | Fedora | Arch |
@@ -50,18 +54,18 @@ is unfree:
     NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#steam-run -c steam-run ./petrunner
 
 Windows 11, as a beta:
-`petrunner-0.2.0-x86_64-windows.zip` from the
+`petrunner-0.3.0-x86_64-windows.zip` from the
 [release page](https://github.com/VenTheZone/petrunner/releases) holds
 `petrunner.exe`, `petrunner-window.exe`, `nr-voice.exe`, `get-voices.cmd` and the
-licences. Extract it into `%LOCALAPPDATA%\petrunner\0.2.0` and double-click
+licences. Extract it into `%LOCALAPPDATA%\petrunner\0.3.0` and double-click
 `petrunner.exe`. It is not signed; [the guide](docs/how-to.md#on-windows-by-hand)
 says what Windows asks then.
 
 A Mac with an Apple chip and macOS 14.2 or newer, as a beta:
-`petrunner-0.2.0-aarch64-macos.zip` from the
+`petrunner-0.3.0-aarch64-macos.zip` from the
 [release page](https://github.com/VenTheZone/petrunner/releases) holds
 `Petrunner.app`, with the three programs inside, `get-voices.sh` and the
-licences. Unpack it into `~/.local/share/petrunner/0.2.0`. It is signed for its
+licences. Unpack it into `~/.local/share/petrunner/0.3.0`. It is signed for its
 own build only and not notarized;
 [the guide](docs/how-to.md#on-a-mac-by-hand) says what macOS asks then.
 

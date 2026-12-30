@@ -34,6 +34,7 @@ $k = Add-Type -PassThru -Name C -Namespace W -MemberDefinition '[DllImport("kern
 Start-Process -FilePath $args[0]
 '@ | Set-Content -LiteralPath $clicker -Encoding Unicode
 function Click($exe) { (Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$clicker`"", "`"$exe`"" -PassThru).WaitForExit() }
+function Setting { Get-Process petrunner-window -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
 function Say { $out = & $her @args | Out-String; if ($LASTEXITCODE -ne 0) { Fail "petrunner ${args}: $out" }; $out }
 
 try {
@@ -52,12 +53,26 @@ try {
   Start-Sleep 3
   Picture 'her'
   'double click: she is there'
+  Wait-For 'Setup on the first start' { Setting }
+  Start-Sleep 5
+  Picture 'setup'
+  $mark = Join-Path $env:APPDATA 'petrunner\setup'
+  if (-not (Test-Path -LiteralPath $mark)) { Fail 'the first start is not remembered' }
+  Get-Process petrunner-window | Stop-Process -Force
+  Wait-For 'Setup to close' { -not (Get-Process petrunner-window -ErrorAction SilentlyContinue) }
+  Say quit | Out-Null
+  Wait-For 'her to go' { -not (Get-Process petrunner -ErrorAction SilentlyContinue) }
+  Click $her
+  Wait-For 'her window on the second start' { Window 'Petrunner' 'Petrunner' }
+  Start-Sleep 5
+  if (Get-Process petrunner-window -ErrorAction SilentlyContinue) { Fail 'Setup came back on the second start' }
+  'Setup: once, on the first start'
   Say voice on | Out-Null
   $first = '' | & $her link pi | Out-String
   if (-not $first.Contains('"want"')) { Fail "link: $first" }
   'link: ok'
   Say settings | Out-Null
-  Wait-For 'the settings window' { Get-Process petrunner-window -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
+  Wait-For 'the settings window' { Setting }
   Start-Sleep 5
   Picture 'settings'
   'settings window: ok'

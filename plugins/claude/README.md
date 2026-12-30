@@ -67,7 +67,7 @@ program is not installed.
 
 After `/petrunner` has downloaded her, load them once in a terminal:
 
-    ~/.local/share/petrunner/0.2.0/get-voices.sh
+    ~/.local/share/petrunner/0.3.0/get-voices.sh
 
 With `voice4` at the end it loads Voice 4 too. With a build of your own, run
 `get-voices.sh` at the top of the project. It says what it loads and asks; see
