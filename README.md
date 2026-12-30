@@ -1,19 +1,20 @@
 # Petrunner
 
-A character that stands on your Linux, Windows or Mac desktop. Drag her where you like, also
-onto another monitor. Clicks beside her go to what is below.
-
-She is fan-made, not from DeepSeek.
+Petrunner is a desktop pet for Linux, Windows and macOS. She lets you know
+when your coding agent needs you, finishes a task or hits an error.
 
 ![Petrunner waves, shows what a coding agent does, listens, and tells jokes](docs/showcase.webp)
 
-[The same film with sound](https://github.com/VenTheZone/petrunner/raw/main/docs/showcase.mp4)
-(2:43, 9.6 MB). The coding agent in it is pretend, and the Anime style is not
-built yet.
+[Watch with sound](https://github.com/VenTheZone/petrunner/raw/main/docs/showcase.mp4)
+(2:43, 9.6 MB). The demo uses a simulated agent. The Anime style isn't available yet.
 
-It is young. She shows what a coding agent does: when it thinks, works, waits
-for you, is done or has failed. With her voice on she reads its answers aloud,
-and with her microphone on you can [talk to the agent](#talking-to-her).
+**Give your coding agent [INSTALL.md](INSTALL.md)** and say "Install Petrunner for me."
+Prefer to [set her up yourself](docs/how-to.md)?
+
+Drag her to any monitor. Clicks beside her go straight through. Turn on voice
+and she'll read replies aloud. With the mic on, you can [talk to your agent](#talking-to-her).
+
+She's fan-made, not affiliated with DeepSeek.
 
 | Harness | How she follows it |
 |---|---|
@@ -21,12 +22,6 @@ and with her microphone on you can [talk to the agent](#talking-to-her).
 | [OpenCode 2](plugins/opencode/README.md) | plugin |
 | [Pi](plugins/pi/README.md) | extension |
 | [Freebuff](plugins/freebuff/README.md) | from outside, and she sees less; Linux only |
-
-**Want your coding agent to set her up?** Give it [INSTALL.md](INSTALL.md)
-and say “Install Petrunner for me.”
-
-**Doing it yourself?** [How to use Petrunner](docs/how-to.md) goes from nothing
-to talking with her, step by step. This page is for looking things up.
 
 ## Download
 
