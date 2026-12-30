@@ -8,7 +8,7 @@ $local = Join-Path $t 'local'
 $www = Join-Path $t 'www'
 New-Item -ItemType Directory -Force -Path $local, $www | Out-Null
 $base = Join-Path $local 'petrunner'
-$into = Join-Path $base '0.2.0'
+$into = Join-Path $base '0.3.0'
 $speech = Join-Path (Join-Path $local 'netrunner') 'speech'
 $ears = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8'
 $light = 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11'

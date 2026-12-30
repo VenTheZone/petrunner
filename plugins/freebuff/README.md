@@ -43,7 +43,7 @@ listens to Freebuff. Otherwise pick it in her settings window, or with
 
 ## Her voices
 
-Load them once in a terminal, with `~/.local/share/petrunner/0.2.0/get-voices.sh`
+Load them once in a terminal, with `~/.local/share/petrunner/0.3.0/get-voices.sh`
 for a downloaded release, or `get-voices.sh` at the top of the project for your
 own build. It says what it loads and asks; `voice4` at the end adds Voice 4. See
 [Her voice](../../README.md#her-voice). Then `petrunner voice on`, or her

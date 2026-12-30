@@ -26,10 +26,10 @@ Then type `/petrunner` and pick **Download**. She appears on your desktop.
 
 **With anything else on Linux**, or to try her alone, paste this into a terminal:
 
-    mkdir -p ~/.local/share/petrunner/0.2.0 && cd ~/.local/share/petrunner/0.2.0
-    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.2.0/petrunner-0.2.0-x86_64-linux.tar.gz
-    sha256sum petrunner-0.2.0-x86_64-linux.tar.gz
-    tar -xzf petrunner-0.2.0-x86_64-linux.tar.gz && rm petrunner-0.2.0-x86_64-linux.tar.gz
+    mkdir -p ~/.local/share/petrunner/0.3.0 && cd ~/.local/share/petrunner/0.3.0
+    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.3.0/petrunner-0.3.0-x86_64-linux.tar.gz
+    sha256sum petrunner-0.3.0-x86_64-linux.tar.gz
+    tar -xzf petrunner-0.3.0-x86_64-linux.tar.gz && rm petrunner-0.3.0-x86_64-linux.tar.gz
     ./petrunner
 
 The third line prints a sum. Compare it with the one on the
@@ -45,22 +45,22 @@ If she does not appear, look at [the packages she needs](../README.md#download).
 So that the word `petrunner` works in every terminal, whichever way you got her:
 
     mkdir -p ~/.local/bin
-    ln -s ~/.local/share/petrunner/0.2.0/petrunner ~/.local/bin/petrunner
+    ln -s ~/.local/share/petrunner/0.3.0/petrunner ~/.local/bin/petrunner
 
 If the terminal then does not know the word, `~/.local/bin` is not on your
 `PATH`; most distributions add it when you log in again.
 
 ### On Windows, by hand
 
-1. Load `petrunner-0.2.0-x86_64-windows.zip` from the
+1. Load `petrunner-0.3.0-x86_64-windows.zip` from the
    [release page](https://github.com/VenTheZone/petrunner/releases).
 2. To compare its sum with the one on that page, type this in PowerShell, in the
    folder of the download:
 
-       Get-FileHash petrunner-0.2.0-x86_64-windows.zip
+       Get-FileHash petrunner-0.3.0-x86_64-windows.zip
 
 3. Right-click the zip, **Extract All**, and give
-   `%LOCALAPPDATA%\petrunner\0.2.0` as the folder. The plugins look for her
+   `%LOCALAPPDATA%\petrunner\0.3.0` as the folder. The plugins look for her
    there.
 4. Double-click `petrunner.exe`. She appears.
 
@@ -72,10 +72,10 @@ a signature costs money. Compare the sum first.
 
 Paste this into Terminal:
 
-    mkdir -p ~/.local/share/petrunner/0.2.0 && cd ~/.local/share/petrunner/0.2.0
-    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.2.0/petrunner-0.2.0-aarch64-macos.zip
-    shasum -a 256 petrunner-0.2.0-aarch64-macos.zip
-    ditto -x -k petrunner-0.2.0-aarch64-macos.zip . && rm petrunner-0.2.0-aarch64-macos.zip
+    mkdir -p ~/.local/share/petrunner/0.3.0 && cd ~/.local/share/petrunner/0.3.0
+    curl -fLO https://github.com/VenTheZone/petrunner/releases/download/v0.3.0/petrunner-0.3.0-aarch64-macos.zip
+    shasum -a 256 petrunner-0.3.0-aarch64-macos.zip
+    ditto -x -k petrunner-0.3.0-aarch64-macos.zip . && rm petrunner-0.3.0-aarch64-macos.zip
     open Petrunner.app
 
 The third line prints a sum. Compare it with the one on the
@@ -90,11 +90,18 @@ Anyway**.
 For the word `petrunner` in Terminal:
 
     mkdir -p ~/.local/bin
-    ln -s ~/.local/share/petrunner/0.2.0/Petrunner.app/Contents/MacOS/petrunner ~/.local/bin/petrunner
+    ln -s ~/.local/share/petrunner/0.3.0/Petrunner.app/Contents/MacOS/petrunner ~/.local/bin/petrunner
 
 macOS does not have `~/.local/bin` on its `PATH`. To add it, run
 `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile` and open a new
 window.
+
+### The first start
+
+Her settings window opens on **Setup**, four short steps: what is there, your
+agent, her voice, your microphone. They do the same as steps 3 to 5 below, with
+buttons. Nothing is changed or downloaded until you press one. **Skip setup**
+closes it, and **Setup** in her settings window brings it back.
 
 ## 2. Put her where you like
 
@@ -110,6 +117,8 @@ window.
 She stays out of the way of a program that fills the screen.
 
 ## 3. Connect her to your coding agent
+
+**Setup** in her settings window has a button for each of these. By hand:
 
 | You use | Do this |
 |---|---|
@@ -127,15 +136,16 @@ She follows one harness at a time. With several open, pick one under
 
 ## 4. Give her a voice
 
-Load her voices once. The script says what it loads, how large it is and under
+**Setup** in her settings window loads her voices with a button. In a terminal,
+load them once. The script says what it loads, how large it is and under
 which licence, and asks first:
 
-    ~/.local/share/petrunner/0.2.0/get-voices.sh voice4
+    ~/.local/share/petrunner/0.3.0/get-voices.sh voice4
 
 On Windows, double-click `get-voices.cmd` in her folder instead. On a Mac, leave
 `voice4` away:
 
-    ~/.local/share/petrunner/0.2.0/get-voices.sh
+    ~/.local/share/petrunner/0.3.0/get-voices.sh
 
 That is about 1.5 GB to download on Linux. Voice 4 is her main voice and needs a graphics
 card with Vulkan and about 1 GB of its memory. Without `voice4` at the end you get the smaller

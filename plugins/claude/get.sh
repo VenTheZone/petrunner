@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.2.0
+version=0.3.0
 url=https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-x86_64-linux.tar.gz
 sha256=00919b60febb21408083d2b49ff7b6ff509c325928e85115c823b1cea1bde2c3
 size='about 47 MB'
