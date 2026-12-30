@@ -1,21 +1,22 @@
 use crate::client::{self, Event};
 use crate::look::*;
-use crate::model::{Mark, Model};
+use crate::model::{Go, Mark, Model, STEPS, go};
 use crate::stage::{self, Stage};
 use crate::ui::{self, Kind, button, card, choices, note, row, words};
 use gpui::{prelude::*, *};
 use gpui_base::input::{Input, InputEvent, InputState};
 use gpui_base::slider::{SliderEvent, SliderState};
 use gpui_base::{Scrollbar, ScrollbarMode};
-use petrunner::{Figure, SEE_THROUGH, SIZES, Speaker, art, config_folder, door, link, pose::{ARMS, HANDLES, Pose, Poses}, words::{self, Change, Now, Reply, Said}};
+use petrunner::{Figure, SEE_THROUGH, SIZES, Speaker, art, config_folder, door, link, setup::{self, Check}, pose::{ARMS, HANDLES, Pose, Poses}, words::{self, Change, Now, Reply, Said}};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Look, Poses, Voice, Connections, About }
-const PAGES: [(Page, &str, &str); 5] = [
+pub enum Page { Setup, Look, Poses, Voice, Connections, About }
+const PAGES: [(Page, &str, &str); 6] = [
+    (Page::Setup, "Setup", "Four short steps. Nothing is changed or downloaded until you ask."),
     (Page::Look, "Look", "How she stands on your desktop. Each change reaches her at once."),
     (Page::Poses, "Poses", "Pose the puppet, keep a pose under a name, show it on your desktop."),
     (Page::Voice, "Voice", "Her voice, and your microphone."),
@@ -37,6 +38,11 @@ const COMING: Duration = Duration::from_secs(10);
 
 type Columns = [Vec<Div>; 2];
 
+fn found() -> Vec<Check> { std::env::current_exe().map(|exe| setup::checks(&exe, &setup::data().join("speech"), &setup::search())).unwrap_or_default() }
+fn remembered() -> Option<bool> { config_folder().and_then(|folder| setup::kept(&folder)) }
+fn guide_card(title: &str, lines: [&str; 2]) -> Div { card(title.to_string()).child(words(lines[0].to_string())).child(note(lines[1].to_string())) }
+fn not_there(why: &str) -> Div { card("Her voice is not there").child(words(why.to_string()).id("voice-missing").role(Role::Status).text_color(ink(PINK))) }
+
 fn called(harness: &str) -> String { HARNESSES.iter().find(|h| h.0 == harness).map_or_else(|| harness.to_string(), |h| h.1.into()) }
 
 pub struct View {
@@ -44,6 +50,10 @@ pub struct View {
     out: Option<door::Stream>,
     refused: Option<SharedString>,
     page: Page,
+    step: usize,
+    checks: Vec<Check>,
+    before: Option<bool>,
+    unkept: Option<SharedString>,
     stage: Entity<Stage>,
     size: Entity<SliderState>,
     see: Entity<SliderState>,
@@ -71,7 +81,7 @@ fn slider<T: 'static>(min: i32, max: i32, value: i32, cx: &mut Context<T>) -> En
 }
 
 impl View {
-    pub fn new(folder: PathBuf, calm: bool, window: &mut Window, cx: &mut Context<Self>) -> View {
+    pub fn new(folder: PathBuf, calm: bool, setup: bool, window: &mut Window, cx: &mut Context<Self>) -> View {
         cx.observe_window_activation(window, |view, window, cx| if !window.is_window_active() { view.test(false, cx) }).detach();
         let (tell, events) = async_channel::bounded(16);
         client::watch(folder, tell);
@@ -103,7 +113,7 @@ impl View {
         let (poses, warning) = Poses::load(config_folder().map(|folder| folder.join("poses.json")));
         let face = art::sticker("whale/chibi/whale-3.webp").ok().and_then(|(pixels, from)| stage::picture(art::shrink(&pixels, from, (197, 240)), 197, 240));
         View {
-            model: Model::default(), out: None, refused: None, page: Page::Look, stage: cx.new(|cx| Stage::new(calm, window, cx)), size, see, volume, pose: Pose::default(), numbers,
+            model: Model::default(), out: None, refused: None, page: if setup { Page::Setup } else { Page::Look }, step: 0, checks: found(), before: remembered(), unkept: None, stage: cx.new(|cx| Stage::new(calm, window, cx)), size, see, volume, pose: Pose::default(), numbers,
             poses, said: warning.map(Into::into), name, new_name, renaming: None, deleting: None, testing: false, level: 0, refused_test: None, started: None, start_said: None, scroll: ScrollHandle::new(), face, _typed: typed,
         }
     }
@@ -194,7 +204,22 @@ impl View {
     fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
         self.test(false, cx);
         (self.page, self.renaming, self.deleting) = (page, None, None);
+        if page == Page::Setup { (self.checks, self.before, self.unkept) = (found(), remembered(), None); }
         self.scroll.set_offset(Point::default());
+        cx.notify();
+    }
+    fn walk(&mut self, to: Go, cx: &mut Context<Self>) {
+        self.test(false, cx);
+        match go(self.step, to) {
+            Ok(step) => {
+                self.step = step;
+                self.scroll.set_offset(Point::default());
+            }
+            Err(finished) => match config_folder().ok_or_else(|| "HOME is not set".to_string()).and_then(|folder| setup::keep(&folder, finished).map_err(|e| e.kind().to_string())) {
+                Ok(()) => { self.step = 0; self.turn_to(Page::Look, cx); }
+                Err(why) => self.unkept = Some(format!("Setup could not be remembered: {why}").into()),
+            },
+        }
         cx.notify();
     }
     fn start_her(&mut self, cx: &mut Context<Self>) {
@@ -302,7 +327,7 @@ impl View {
         ]
     }
 
-    fn voice_page(&self, how: Now, window: &mut Window, cx: &mut Context<Self>) -> Columns {
+    fn voice_page(&self, how: Now, with_microphone: bool, window: &mut Window, cx: &mut Context<Self>) -> Columns {
         let mut columns: Columns = Default::default();
         let works = how.missing.is_none();
         if works || how.voice {
@@ -310,9 +335,9 @@ impl View {
                 cx.listener(|view, &i: &usize, _, cx| view.change(Change { voice: Some(i == 1), ..Change::default() }, cx)), window, cx);
             columns[0].push(card("Voice").child(on).child(note("On, she reads the first sentences of each final answer aloud. Typing makes her quiet, and so do Quiet in her menu and petrunner quiet. Secrets are hidden, but masking is never complete.")));
         }
-        let microphone = (works || how.listen).then(|| self.microphone(&how, window, cx));
+        let microphone = (with_microphone && (works || how.listen)).then(|| self.microphone(&how, window, cx));
         if let Some(why) = &how.missing {
-            columns[0].push(card("Her voice is not there").child(words(why.clone()).id("voice-missing").role(Role::Status).text_color(ink(PINK))));
+            columns[0].push(not_there(why));
             columns[1].extend(microphone);
             return columns;
         }
@@ -478,6 +503,52 @@ impl View {
         columns
     }
 
+    fn here(&self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
+        let line = |ok: bool, text: String| div().text_size(px(BODY)).font_weight(FontWeight::BOLD).text_color(ink(if ok { GREEN } else { PINK })).child(format!("{} {text}", if ok { "●" } else { "○" }));
+        let running = self.model.now().map(|how| how.version.clone());
+        let mut here = card("On this computer").child(line(running.is_some(), running.map_or_else(|| "Petrunner: not running".into(), |version| format!("Petrunner {version}: running"))));
+        for check in &self.checks {
+            here = here.child(div().flex().flex_col().gap(px(2.)).child(line(check.ok, format!("{}: {}", check.name, if check.ok { "found" } else { "missing" }))).children((!check.ok).then(|| note(check.help.clone()))));
+        }
+        let again = button("check-again", "Check again", Kind::Plain, Some(&self.scroll), window, cx).on_click(cx.listener(|view, _, _, cx| { view.checks = found(); cx.notify(); }));
+        let guide = guide_card("What she does", ["She stands on your desktop and shows what your coding agent is doing.", "Drag her to move her. Right-click her for her menu. Voice and microphone are optional, and both start off."])
+            .child(note(match self.before { Some(true) => "You finished setup before.", Some(false) => "You skipped setup before.", None => "Skip at any time. Setup stays in the sidebar." }));
+        [vec![here.child(row().child(again))], vec![guide]]
+    }
+
+    fn setup_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
+        let how = self.model.shown();
+        let (guide, mut columns) = match self.step {
+            0 => return self.here(window, cx),
+            1 => (guide_card("Connect your agent", ["Install the plugin of your agent as its card says, then start a new session in it. The card shows Connected.", "Without an agent, go on: she stands on your desktop all the same."]),
+                self.connections_page(window, cx)),
+            2 => (guide_card("Her voice is optional", ["She can read the start of each final answer aloud. Her voice files are about 0.6 GB to download.", &format!("To load them, run {} in her folder. It shows sizes and licences and asks first. Then open this window again and switch Voice on.", setup::SCRIPT)]),
+                how.map_or_else(Default::default, |how| self.voice_page(how, false, window, cx))),
+            _ => {
+                let mut columns: Columns = Default::default();
+                if let Some(how) = how {
+                    if let Some(why) = &how.missing { columns[1].push(not_there(why)); }
+                    if how.missing.is_none() || how.listen { columns[1].push(self.microphone(&how, window, cx)); }
+                }
+                (guide_card("The microphone is optional", ["It stays off until you switch it On here. To test it, hold the button and speak: the bar shows how loud you are.", "Finish keeps what you have chosen."]), columns)
+            }
+        };
+        columns[0].insert(0, guide);
+        columns
+    }
+
+    fn steps(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (first, last) = (self.step == 0, self.step + 1 == STEPS.len());
+        let skip = button("setup-skip", "Skip setup", Kind::Plain, None, window, cx).on_click(cx.listener(|view, _, _, cx| view.walk(Go::Skip, cx)));
+        let back = button("setup-back", "Back", if first { Kind::Off } else { Kind::Plain }, None, window, cx)
+            .when(!first, |d| d.on_click(cx.listener(|view, _, _, cx| view.walk(Go::Back, cx))));
+        let next = button("setup-next", if last { "Finish" } else { "Next" }, Kind::Chosen, None, window, cx).on_click(cx.listener(|view, _, _, cx| view.walk(Go::Next, cx)));
+        row().flex_none()
+            .child(div().id("step").role(Role::Status).flex_1().min_w_0().font_weight(FontWeight::BOLD).child(format!("Step {} of {}: {}", self.step + 1, STEPS.len(), STEPS[self.step])))
+            .children(self.unkept.clone().map(|why| words(why).id("setup-unkept").role(Role::Status).text_color(ink(PINK))))
+            .child(skip).child(back).child(next)
+    }
+
     fn about_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
         let link = |key: &str, label: &str, url: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             let open = button(key.to_string(), label.to_string(), Kind::Plain, Some(&self.scroll), window, cx).role(Role::Link).on_click(move |_, _, cx| cx.open_url(url));
@@ -512,12 +583,15 @@ impl Render for View {
         let high = if matches!(self.page, Page::Look | Page::Poses) { high } else { (high * 0.7).max(200.) };
         let sidebar = self.sidebar(window, cx);
         let header = self.header();
-        let preview = self.preview(high, cx);
+        let setup = self.page == Page::Setup;
+        let preview = (!setup).then(|| self.preview(high, cx));
+        let steps = setup.then(|| self.steps(window, cx));
         let missing = self.missing(window, cx);
         let cards = match self.page {
             Page::Look => self.model.shown().map_or_else(Default::default, |how| self.look_page(how, window, cx)),
             Page::Poses => self.poses_page(window, cx),
-            Page::Voice => self.model.shown().map_or_else(Default::default, |how| self.voice_page(how, window, cx)),
+            Page::Voice => self.model.shown().map_or_else(Default::default, |how| self.voice_page(how, true, window, cx)),
+            Page::Setup => self.setup_page(window, cx),
             Page::Connections => self.connections_page(window, cx),
             Page::About => self.about_page(window, cx),
         };
@@ -528,7 +602,8 @@ impl Render for View {
             .child(sidebar)
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().p(px(16.)).gap(px(12.))
                 .child(header)
-                .child(preview)
+                .children(steps)
+                .children(preview)
                 .child(div().flex_1().min_h_0().relative()
                     .child(div().id("body").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
                         div().flex().flex_col().gap(px(12.)).pb(px(8.)).pr(px(12.))

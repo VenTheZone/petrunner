@@ -1,13 +1,69 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MODELS: [&str; 2] = ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"];
+pub const SCRIPT: &str = if cfg!(windows) { "get-voices.cmd" } else { "get-voices.sh" };
+const TOOLS: &[&str] = if cfg!(windows) { &["curl.exe", "tar.exe"] } else if cfg!(target_os = "macos") { &["curl", "tar", "gzip", "bzip2", "shasum"] } else { &["curl", "tar", "gzip", "bzip2", "sha256sum"] };
+/// Its own file, so that setup never rewrites her settings.
+const MARK: &str = "setup";
 
 pub struct Check { pub name: &'static str, pub ok: bool, pub help: String }
 
-pub fn checks(_exe: &Path, _speech: &Path, _search: &[PathBuf]) -> Vec<Check> { vec![] }
-pub fn offer(_config: &Path, _open: impl FnOnce() -> Result<(), String>) -> Result<(), String> { Ok(()) }
-pub fn keep(_config: &Path, _finished: bool) -> std::io::Result<()> { Ok(()) }
-pub fn kept(_config: &Path) -> Option<bool> { None }
+/// Where her voice's files are kept, shared with Netrunner.
+pub fn data() -> PathBuf {
+    let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    #[cfg(unix)]
+    let data = set("XDG_DATA_HOME").or_else(|| set("HOME").map(|home| home.join(".local/share")));
+    #[cfg(windows)]
+    let data = set("LOCALAPPDATA").or_else(|| set("USERPROFILE").map(|home| home.join(r"AppData\Local")));
+    data.unwrap_or_default().join("netrunner")
+}
+
+/// Where get-voices looks for its tools.
+pub fn search() -> Vec<PathBuf> {
+    if cfg!(windows) { return std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32")).into_iter().collect(); }
+    std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default()
+}
+
+pub fn checks(exe: &Path, speech: &Path, search: &[PathBuf]) -> Vec<Check> {
+    let beside = exe.parent().unwrap_or(exe);
+    // In the Mac download the script lies beside Petrunner.app, not inside it.
+    let around = beside.ends_with("Contents/MacOS").then(|| beside.ancestors().nth(3)).flatten();
+    let check = |name, ok, help: String| Check { name, ok, help };
+    let program = |name: &str| beside.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).is_file();
+    let lacking: Vec<&str> = TOOLS.iter().copied().filter(|tool| !search.iter().any(|folder| folder.join(tool).is_file())).collect();
+    vec![
+        check("Petrunner program", program("petrunner"), "Unpack the whole download again, and keep its files together.".into()),
+        check("Voice program", program("nr-voice"), "Only for voice and microphone. nr-voice has to lie beside petrunner: unpack the whole download again.".into()),
+        check("Voice download script", [Some(beside), around].into_iter().flatten().any(|folder| folder.join(SCRIPT).is_file()), format!("Only for voice and microphone. Take {SCRIPT} from the download.")),
+        check("Voice files", MODELS.iter().all(|model| speech.join(model).is_dir()), format!("Only for voice and microphone. Run {SCRIPT} in her folder. It asks before it loads anything.")),
+        check("Download tools", lacking.is_empty(), format!("Only to load the voice files. Install: {}.", lacking.join(", "))),
+    ]
+}
+
+/// Opens setup on the first plain start of someone new. It is marked first, so
+/// that it cannot come back on every start; a window that would not open gives the mark back.
+pub fn offer(config: &Path, open: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    // Anything of hers already kept there means that she is not new here.
+    if std::fs::read_dir(config).is_ok_and(|mut kept| kept.next().is_some()) { return Ok(()); }
+    let mark = config.join(MARK);
+    match std::fs::create_dir_all(config).and_then(|()| std::fs::File::create_new(&mark)) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && mark.exists() => return Ok(()),
+        Err(e) => return Err(e.kind().to_string()),
+    }
+    open().inspect_err(|_| { let _ = std::fs::remove_file(&mark); })
+}
+
+pub fn keep(config: &Path, finished: bool) -> io::Result<()> {
+    std::fs::create_dir_all(config)?;
+    std::fs::write(config.join(MARK), if finished { "done" } else { "skipped" })
+}
+
+/// Whether setup was finished or skipped, and which.
+pub fn kept(config: &Path) -> Option<bool> {
+    match std::fs::read_to_string(config.join(MARK)).ok()?.as_str() { "done" => Some(true), "skipped" => Some(false), _ => None }
+}
 
 #[cfg(test)]
 mod tests {
@@ -76,6 +132,8 @@ mod tests {
         for tool in ["curl", "tar", "gzip", "bzip2", "sha256sum", "shasum", "curl.exe", "tar.exe"] { std::fs::write(base.join("bin").join(tool), "").unwrap(); }
         for model in MODELS { std::fs::create_dir_all(base.join("speech").join(model)).unwrap(); }
         assert_eq!(missing(&checks(&exe, &base.join("speech"), &search)), Vec::<&str>::new());
+        let in_app = base.join("Petrunner.app/Contents/MacOS/petrunner-window");
+        assert!(!missing(&checks(&in_app, &base.join("speech"), &search)).contains(&"Voice download script"), "it lies beside the app");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -364,7 +364,8 @@ fn on_a_desktop() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let folder = std::env::temp_dir().join(format!("pr-screen-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(folder.join(r"config\petrunner")).unwrap();
+    fs::write(folder.join(r"config\petrunner\setup"), "skipped").unwrap();
     let area = work();
     COLOUR.store(GROUND as usize, SeqCst);
     let ground = window("PetrunnerBelow", WS_OVERLAPPEDWINDOW, RECT { bottom: area.bottom - 1, ..area });

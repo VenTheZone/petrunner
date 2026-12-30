@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         Err(why) => { eprintln!("petrunner: {why}"); None }
     };
     let calm = petrunner::desktop::look().1;
+    let setup = std::env::args().nth(1).as_deref() == Some("setup");
     gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed).run(move |cx: &mut App| {
         cx.text_system().add_fonts(FONTS.iter().map(|f| (*f).into()).collect()).expect("the fonts");
         gpui_base::init(cx);
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
         };
         let opened = cx.open_window(options, move |window, cx| {
             if let Some(told) = told { window.spawn(cx, async move |cx| while let Ok(mut from) = told.recv().await { if cx.update(|window, _| window.activate_window()).is_ok() { let _ = std::io::Write::write_all(&mut from, b"1"); } }).detach(); }
-            let view = cx.new(|cx| view::View::new(folder, calm, window, cx));
+            let view = cx.new(|cx| view::View::new(folder, calm, setup, window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         });
         cx.spawn(async move |_| if let Err(e) = opened.await {

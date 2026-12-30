@@ -381,7 +381,7 @@ impl Win {
             Action::Quiet => self.hush(),
             Action::Copy => self.copy(),
             Action::Hide => { let _ = self.change(Change { hidden: Some(true), ..Change::default() }); }
-            Action::Settings => if let Err(why) = open_settings() { self.pet.say(Bubble { kind: Kind::Note, title: String::new(), text: why, until: Some(now + NOTE_SHOWN) }) },
+            Action::Settings => if let Err(why) = open_settings(&[]) { self.pet.say(Bubble { kind: Kind::Note, title: String::new(), text: why, until: Some(now + NOTE_SHOWN) }) },
             Action::Quit => self.quit = true,
         }
     }
@@ -584,8 +584,8 @@ enum Button { Left, Right, Other }
 
 fn borrowed(parts: &[(String, bool)]) -> Vec<(&str, bool)> { parts.iter().map(|p| (p.0.as_str(), p.1)).collect() }
 
-fn open_settings() -> Result<(), String> {
-    let mut child = link::settings_window().and_then(|exe| std::process::Command::new(exe).stdin(std::process::Stdio::null()).spawn()).map_err(|_| link::NO_WINDOW.to_string())?;
+pub fn open_settings(words: &[&str]) -> Result<(), String> {
+    let mut child = link::settings_window().and_then(|exe| std::process::Command::new(exe).args(words).stdin(std::process::Stdio::null()).spawn()).map_err(|_| link::NO_WINDOW.to_string())?;
     let _ = std::thread::Builder::new().name("settings".into()).spawn(move || child.wait());
     Ok(())
 }

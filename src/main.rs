@@ -10,7 +10,7 @@ mod voice;
 mod window;
 
 use petrunner::art;
-use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, config_folder, door, freebuff, link, words};
+use petrunner::{ABOUT, Figure, SEE_THROUGH, SIZES, Settings, Speaker, config_folder, door, freebuff, link, setup, words};
 use std::process::ExitCode;
 use std::time::Duration;
 use words::{Change, Said};
@@ -71,13 +71,16 @@ fn she(asked: Asked) -> Result<(), String> {
     if asked.copy { said.push(Said::Copy); }
     if asked.quit { said.push(Said::Quit); }
     if said.is_empty() { said.push(Said::Set(Change { hidden: Some(false), ..Change::default() })); }
+    // Only a start with no words is a person opening her: not a link, not a command.
+    let plain = asked == Asked::default();
+    let offer = || if plain && let Some(config) = config_folder() && let Err(why) = setup::offer(&config, || window::open_settings(&["setup"])) { eprintln!("petrunner: setup is not opened: {why}"); };
     let folder = door::folder();
     #[cfg(target_os = "macos")]
     let mut apart = (std::os::unix::process::parent_id() != 1).then(|| std::env::current_exe().ok().filter(|exe| link::bundle(exe).is_some())).flatten();
     #[cfg(target_os = "macos")]
     let opening = apart.is_some();
     for attempt in 0.. {
-        if !asked.linked && link::tell(&said)? { return Ok(()); }
+        if !asked.linked && link::tell(&said)? { offer(); return Ok(()); }
         let only_hide = asked.change == Change { hidden: Some(true), ..Change::default() };
         let only_for_her = (asked.quiet || asked.talk.is_some() || asked.copy) && asked.change == Change::default();
         if asked.quit || only_hide || only_for_her { println!("petrunner: she is not running"); return Ok(()); }
@@ -105,6 +108,7 @@ fn she(asked: Asked) -> Result<(), String> {
             for (name, _) in std::env::vars_os().filter(|v| !link::env().any(|kept| kept.0 == v.0)) {
                 unsafe { std::env::remove_var(name) };
             }
+            offer();
             return window::run(settings, path, door, asked.linked, asked.change.monitor, switched);
         }
         if asked.linked { return Ok(()); }
