@@ -81,6 +81,8 @@ impl Desk {
         let _ = fs::remove_dir_all(&folder);
         for sub in ["home", "rt", "config"] { fs::create_dir_all(folder.join(sub)).unwrap(); }
         fs::set_permissions(folder.join("rt"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir_all(folder.join("config/petrunner")).unwrap();
+        fs::write(folder.join("config/petrunner/setup"), "skipped").unwrap();
         let second = if fine { "2048x1536 position 1280 0 scale 2" } else { "1024x768 position 1280 0" };
         fs::write(folder.join("sway.conf"), format!("output HEADLESS-1 resolution 1280x720 position 0 0\noutput HEADLESS-2 resolution {second}\ndefault_border none\nfocus_follows_mouse no\n")).unwrap();
         let sway = shut_in(&folder, "sway").arg("-c").arg(folder.join("sway.conf"))

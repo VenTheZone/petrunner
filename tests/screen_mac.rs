@@ -220,7 +220,8 @@ mod mac {
         fs::create_dir_all(&out).unwrap();
         let out = out.canonicalize().unwrap();
         let home = std::env::var_os("RUNNER_TEMP").map_or_else(std::env::temp_dir, PathBuf::from).join(format!("pr{}", std::process::id()));
-        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(home.join(".config/petrunner")).unwrap();
+        fs::write(home.join(".config/petrunner/setup"), "skipped").unwrap();
 
         let mtm = MainThreadMarker::new().expect("the main thread");
         let nsapp = NSApplication::sharedApplication(mtm);

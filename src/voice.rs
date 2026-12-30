@@ -1,5 +1,5 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use petrunner::{Speaker, link};
+use petrunner::{Speaker, link, setup};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,8 +14,6 @@ pub const WAIT: Duration = Duration::from_secs(60);
 const WARM: Duration = Duration::from_secs(110);
 const REPLY: u64 = 16 << 20;
 const STEP: Duration = Duration::from_millis(10);
-const EARS: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
-const LIGHT: &str = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
 #[cfg(unix)]
 const UNFETCHED: &str = "My voice files are missing. Run get-voices.sh in my folder.";
 #[cfg(windows)]
@@ -26,18 +24,13 @@ pub struct Files { pub program: PathBuf, pub speech: PathBuf, pub voice4: PathBu
 
 impl Files {
     pub fn find() -> Files {
-        let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        #[cfg(unix)]
-        let data = set("XDG_DATA_HOME").or_else(|| set("HOME").map(|home| home.join(".local/share")));
-        #[cfg(windows)]
-        let data = set("LOCALAPPDATA").or_else(|| set("USERPROFILE").map(|home| home.join(r"AppData\Local")));
-        let data = data.unwrap_or_default().join("netrunner");
+        let data = setup::data();
         let program = std::env::current_exe().map(|exe| exe.with_file_name(format!("nr-voice{}", std::env::consts::EXE_SUFFIX))).unwrap_or_default();
         Files { program, speech: data.join("speech"), voice4: data.join("voice4") }
     }
     pub fn missing(&self) -> Option<&'static str> {
         if !self.program.is_file() { return Some("My voice program, nr-voice, has to lie beside me."); }
-        let models = [EARS, LIGHT].iter().all(|model| self.speech.join(model).is_dir());
+        let models = setup::MODELS.iter().all(|model| self.speech.join(model).is_dir());
         (!models).then_some(UNFETCHED)
     }
     pub fn voice4(&self) -> bool { cfg!(target_os = "linux") && self.voice4.join("libnr-voice4.so").is_file() }
