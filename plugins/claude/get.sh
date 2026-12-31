@@ -3,12 +3,12 @@ set -euo pipefail
 
 version=0.2.1
 url=https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-x86_64-linux.tar.gz
-sha256=a01649ece8defd27c17f54de5a8571eea9215b37dbbd1fbe2f5177c55e1c1e58
+sha256=f19c9522e3c6d5ec0fb458e229dd78429ac80ec1b17a7e6fc65db805cc4362d8
 size='about 47 MB'
 system='x86_64 Linux'
 program=petrunner
 mac_url=https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-aarch64-macos.zip
-mac_sha256=1f6b943c9bddbcb15e30fdb952d40bc63e8f416b54aeb1aa2fc8ccd5b60eba4e
+mac_sha256=36f6ca02f3d60e56c83f99cead8fc192c8d1b3346aff882e3e0f36a8278aef84
 mac_size='about 35 MB'
 mac=
 [ "$(uname -s)" != Darwin ] || mac=1
