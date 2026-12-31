@@ -117,8 +117,9 @@ fn a_hook_of_the_file_reaches_her_from_a_download_of_this_system() {
     let (held, hears) = listening(&folder);
     let base = folder.join(if cfg!(windows) { "rt/petrunner" } else { "home/.local/share/petrunner" });
     let inside = if cfg!(windows) { "petrunner.exe" } else if cfg!(target_os = "macos") { "Petrunner.app/Contents/MacOS/petrunner" } else { "petrunner" };
+    let own_build = if cfg!(windows) { "petrunner.exe" } else { "petrunner" };
     let put = |at: &str| {
-        let program = base.join(at).join(inside);
+        let program = base.join(at).join(if at == "local" { own_build } else { inside });
         fs::create_dir_all(program.parent().unwrap()).unwrap();
         fs::copy(env!("CARGO_BIN_EXE_petrunner"), &program).unwrap();
         program
@@ -143,7 +144,7 @@ fn a_hook_of_the_file_reaches_her_from_a_download_of_this_system() {
         assert!(line.bytes().all(|b| (b' '..=b'~').contains(&b)) && !line.contains("         ") && line.len() < 4000, "Freebuff can show it: {line}");
         let out = alone(Command::new(bash).args(["--noprofile", "--norc", "-c", line]), &folder).stdin(fs::File::open(folder.join("input.json")).unwrap()).output().unwrap();
         assert!(out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
-        hears.recv_timeout(Duration::from_secs(5)).unwrap()
+        hears.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{event} never came: {line}"))
     };
     assert_eq!(line("PreToolUse"), Said::Hook { name: "my-project".into(), e: "run".into() });
     let own = put("local");
