@@ -148,6 +148,8 @@ jobs:
         run: bun test --timeout 60000 ./petrunner.test.ts
       - working-directory: plugins/pi
         run: bun test --timeout 60000 ./petrunner.test.ts
+      - working-directory: plugins/dsh
+        run: bun test --timeout 60000 ./petrunner.test.ts
       - name: the Claude Code mod in Claude Code's own test kit, which needs no login
         shell: bash
         run: |
@@ -157,4 +159,4 @@ jobs:
             echo "NOT TRIED: claude plugin test (Claude Code did not install)"
           fi
       - run: |
-          echo "NOT TRIED: a session of Claude Code, OpenCode or Pi with a model on Windows"
+          echo "NOT TRIED: a session of Claude Code, OpenCode, Pi or DeepSeek Harness with a model on Windows"

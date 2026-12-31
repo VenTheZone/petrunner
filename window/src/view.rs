@@ -28,9 +28,9 @@ const HARNESSES: [(&str, &str); 6] = [("claude", "Claude Code"), ("netrunner", "
 fn without_it(harness: &str) -> Option<String> {
     Some(match harness {
         "claude" => "In Claude Code: /plugin install petrunner --marketplace VenTheZone/petrunner".into(),
-        "opencode" | "pi" => format!("Install its plugin: github.com/VenTheZone/petrunner, folder plugins/{harness}"),
+        "opencode" | "pi" | "dsh" => format!("Install its plugin: github.com/VenTheZone/petrunner, folder plugins/{harness}"),
         "freebuff" => "Set it up: github.com/VenTheZone/petrunner, folder plugins/freebuff".into(),
-        "netrunner" | "dsh" => "Its plugin for Petrunner is not there yet.".into(),
+        "netrunner" => "Its plugin for Petrunner is not there yet.".into(),
         _ => return None,
     })
 }
@@ -504,7 +504,6 @@ impl View {
 
     fn action(&self, job: Job, key: &'static str, label: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let busy = self.busy == Some(job);
-        // The one that works stays a button, so that the keyboard keeps its place for a second try.
         let kind = if self.busy.is_some() && !busy { Kind::Off } else { Kind::Plain };
         let start = button(key, if busy { "Working…" } else { label }, kind, Some(&self.scroll), window, cx)
             .when(kind != Kind::Off, |b| b.on_click(cx.listener(move |view, _, _, cx| view.install(job, cx))));
@@ -522,7 +521,8 @@ impl View {
             "claude" => (Job::Claude, "install-claude", "Download and install", "Claude Code 2.1.336+ fetches the plugin from GitHub. Or paste this at its prompt:"),
             "opencode" => (Job::OpenCode, "install-opencode", "Install for OpenCode", "OpenCode 2 only. Adds ~/.config/opencode/plugins/petrunner.ts."),
             "pi" => (Job::Pi, "install-pi", "Install for Pi", "Interactive Pi only. Adds ~/.pi/agent/extensions/petrunner/index.ts."),
-            "freebuff" if cfg!(target_os = "linux") => (Job::Freebuff, "install-hooks", "Add Desktop hooks", "Adds two command hooks to ~/.agents/hooks.json. Enable both in Settings > Hooks. No chat access."),
+            "dsh" => (Job::Dsh, "install-dsh", "Install for DeepSeek Harness", "Adds petrunner/petrunner.mjs to ~/.dsh, and one row to cordis.patch.yml there. Works in its web and editor sessions."),
+            "freebuff" => (Job::Freebuff, "install-hooks", "Add Desktop hooks", "Adds two command hooks to ~/.agents/hooks.json. Enable both in Settings > Hooks. No chat access."),
             _ => return None,
         };
         Some(div().flex().flex_col().gap(px(6.)).child(note(help)).children((job == Job::Claude).then(|| note(CLAUDE)))
@@ -544,11 +544,10 @@ impl View {
                 button(format!("listen-{id}"), "Listen to this one", Kind::Plain, Some(&self.scroll), window, cx).aria_label(SharedString::from(format!("Listen to {name}")))
                     .on_click(cx.listener(move |view, _, _, cx| { let next = view.model.connect(to.clone(), Instant::now()); view.send(next); cx.notify(); }))
             });
-            let linux_only = !cfg!(target_os = "linux") && id == "freebuff";
             let action = if !is && self.page == Page::Setup { self.agent(&id, window, cx) } else { None };
-            let honest = without_it(&id).filter(|_| !is && !linux_only && action.is_none());
+            let honest = without_it(&id).filter(|_| !is && action.is_none());
             card(name.clone()).child(status).children(honest.map(note)).children(action)
-                .children((id == "freebuff" && (linux_only || self.page != Page::Setup)).then(|| note(if linux_only && cfg!(windows) { "Not on Windows yet: she works with Freebuff on Linux only." } else if linux_only { "Not on the Mac yet: she works with Freebuff on Linux only." } else { "Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff." })))
+                .children((id == "freebuff" && self.page != Page::Setup).then(|| note("Only from outside: the commands that run in its Desktop app and, if you turn it on, its chat in a terminal. Nothing is changed in Freebuff.")))
                 .children(choose.map(|b| row().child(b)))
         }).collect();
         let mut columns: Columns = Default::default();
@@ -600,7 +599,6 @@ impl View {
             1 => (guide_card("Connect your agent", ["Install only the plugin you need. Start a new session and send a prompt. Look for Connected.", "You can skip this step. If you only unpacked the app, follow INSTALL.md first so plugins can find her."]),
                 self.connections_page(window, cx)),
             2 => (guide_card("Her voice is optional", ["She can read the start of each final answer aloud. Nothing is downloaded until you press a button here.", "Once the files are there, switch Voice on."]),
-                // Missing files have their own card here, with the button that loads them.
                 how.filter(|how| how.missing.is_none() || how.voice || !self.is_here("Voice program")).map_or_else(Default::default, |how| self.voice_page(how, false, window, cx))),
             _ => {
                 let mut columns: Columns = Default::default();

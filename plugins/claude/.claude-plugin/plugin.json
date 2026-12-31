@@ -1,6 +1,6 @@
 {
   "name": "petrunner",
-  "version": "0.3.0",
+  "version": "0.2.1",
   "description": "Tells Petrunner, a character on your desktop, what Claude Code is doing.",
   "author": { "name": "VenTheZone" },
   "license": "MIT",

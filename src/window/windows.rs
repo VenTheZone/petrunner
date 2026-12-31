@@ -1,4 +1,5 @@
 use super::*;
+use petrunner::freebuff;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, channel, sync_channel};
@@ -299,13 +300,14 @@ pub fn run(settings: Settings, path: Option<PathBuf>, door: Door, linked: bool, 
     let (looks, looked) = tx(event);
     let (told, tells) = tx(event);
     let (mics, mic_tells) = tx(event);
-    let freebuff = sync_channel(1).0;
+    let (heard, hears) = sync_channel(256);
+    let into = heard.clone();
+    let freebuff = freebuff::start(crate::config_folder().map(|folder| freebuff::marker(&folder)), move |said| { let sent = into.send(said).is_ok(); wake(event); sent });
     let files = voice::Files::find();
     let listen = listen::Listen::new(files.clone(), mics);
     let voice = Voice::start(files.clone(), voice::WAIT, voice::IDLE, settings.volume, move |heard| { let _ = told.send(heard); });
     let sys = Sys { wins, mons: monitors(), covered: fullscreen(), polled: Some(Instant::now()) };
     let mut win = Win::new(sys, settings, path, art, freebuff, voice, files, listen, looks, linked, wish);
-    let (heard, hears) = sync_channel(256);
     door.serve(move |said| { let sent = heard.send(said).is_ok(); wake(event); sent })?;
     win.begin(switched);
     let mut ran = Ok(());

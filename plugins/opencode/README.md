@@ -25,11 +25,11 @@ her here, and does nothing while she is in neither place:
         mkdir -p ~/.local/share/petrunner/local
         ln -s "$PWD/target/release/petrunner" ~/.local/share/petrunner/local/petrunner
 
-2. `~/.local/share/petrunner/0.3.0/petrunner`, a downloaded release.
+2. `~/.local/share/petrunner/0.2.1/petrunner`, a downloaded release.
 
 On Windows copy the file into `%USERPROFILE%\.config\opencode\plugins\`, and she
 is looked for in `%LOCALAPPDATA%\petrunner\local\` and then
-`%LOCALAPPDATA%\petrunner\0.3.0\`.
+`%LOCALAPPDATA%\petrunner\0.2.1\`.
 
 Link your build once, for all harnesses. With `XDG_DATA_HOME` set to a full
 path, both are under it instead of `~/.local/share`.
@@ -55,7 +55,7 @@ cheers once, at the real end. `/compact` ends without a cheer.
 
 ## Her voices
 
-Load them once in a terminal, with `~/.local/share/petrunner/0.3.0/get-voices.sh`
+Load them once in a terminal, with `~/.local/share/petrunner/0.2.1/get-voices.sh`
 for a downloaded release, or `get-voices.sh` at the top of the project for your
 own build. It says what it loads and asks; `voice4` at the end adds Voice 4. See
 [Her voice](../../README.md#her-voice). Then `petrunner voice on`, or her

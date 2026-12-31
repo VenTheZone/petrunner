@@ -1,6 +1,7 @@
 # Petrunner and Freebuff
 
-This is Linux only; on Windows and the Mac she does not follow Freebuff yet.
+This works on Linux, Windows and the Mac. Only `petrunner mic freebuff` is for
+Linux alone.
 
 Freebuff has no plugins, so nothing is installed into it. The `petrunner`
 program follows it from outside, in two ways that do not depend on each other:
@@ -33,6 +34,12 @@ Link it once, for all harnesses. With `XDG_DATA_HOME` set to a full path, both
 are under it instead of `~/.local/share`. Below, `petrunner` means this
 program.
 
+On a Mac the downloaded one is
+`~/.local/share/petrunner/<version>/Petrunner.app/Contents/MacOS/petrunner`. On
+Windows the two are `%LOCALAPPDATA%\petrunner\local\petrunner.exe` and
+`%LOCALAPPDATA%\petrunner\<version>\petrunner.exe`. There `~` below is
+`%USERPROFILE%`.
+
 Start her: `petrunner`. She has to be running. Nothing here starts her, so that
 no window appears out of a hook or a chat by surprise. While she is not running,
 nothing happens and Freebuff goes on as ever.
@@ -43,7 +50,7 @@ listens to Freebuff. Otherwise pick it in her settings window, or with
 
 ## Her voices
 
-Load them once in a terminal, with `~/.local/share/petrunner/0.3.0/get-voices.sh`
+Load them once in a terminal, with `~/.local/share/petrunner/0.2.1/get-voices.sh`
 for a downloaded release, or `get-voices.sh` at the top of the project for your
 own build. It says what it loads and asks; `voice4` at the end adds Voice 4. See
 [Her voice](../../README.md#her-voice). Then `petrunner voice on`, or her
@@ -51,7 +58,8 @@ settings window.
 
 ## Freebuff Desktop
 
-1. `petrunner freebuff add-hooks`
+1. In her settings window: **Setup**, **Your agent**, **Add Desktop hooks**. Or
+   `petrunner freebuff add-hooks`.
 2. In Freebuff Desktop open **Settings > Hooks** and turn on the two new hooks,
    one before and one after a terminal command. Freebuff runs neither until you
    do.
@@ -63,11 +71,12 @@ beside it as `hooks.json.petrunner-<number>.bak`. A file that is a link, is not
 valid JSON or is over 1 MiB is left alone.
 
 Each hook is one line of bash with a timeout of 5 seconds. It runs
-`local/petrunner` if that is there, else the one with the highest version, and
-ends in `hook freebuff >/dev/null 2>&1 || true`. The line holds no version, so
+`local/petrunner` if that is there, else the one with the highest version (on
+Windows and the Mac the newest one), and ends in `hook freebuff >/dev/null 2>&1 || true`. The line holds no version, so
 an update of the program changes no hook and you need not turn them on again.
 The program gives up after 35 ms, prints nothing and always exits with 0, so a
-command is never blocked, also when the program is gone.
+command is never blocked, also when the program is gone. On Windows Freebuff
+runs hooks with Git Bash; without Git for Windows it runs none.
 
 **What leaves Freebuff:** the word `run` or `idle`, and the last part of the
 folder's name. Freebuff hands a hook the command and its output; the program

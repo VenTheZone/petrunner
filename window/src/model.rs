@@ -11,7 +11,6 @@ pub const STEPS: [&str; 4] = ["What is here", "Your agent", "Voice", "Microphone
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Go { Back, Next, Skip }
 
-/// The step to show next, or whether setup was finished on leaving it.
 pub fn go(at: usize, go: Go) -> Result<usize, bool> {
     match go {
         Go::Back => Ok(at.saturating_sub(1)),

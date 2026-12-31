@@ -1,7 +1,7 @@
 use std::{env, fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Job { Claude, OpenCode, Pi, Freebuff, Speech, Voice4 }
+pub enum Job { Claude, OpenCode, Pi, Dsh, Freebuff, Speech, Voice4 }
 
 pub const CLAUDE: &str = "/plugin install petrunner --marketplace VenTheZone/petrunner";
 
@@ -14,7 +14,6 @@ fn claude(exe: &Path) -> Command {
 
 const VOICES: &str = if cfg!(windows) { "get-voices.ps1" } else { "get-voices.sh" };
 
-/// The script of the download, which checks each file's SHA-256. On Windows not the .cmd: its pause hides a failure.
 fn speech(exe: &Path, voice4: bool) -> Result<Command, String> {
     if voice4 && !cfg!(target_os = "linux") { return Err("Voice 4 is for Linux only.".into()); }
     let script = petrunner::setup::beside(exe, VOICES).ok_or_else(|| format!("{VOICES} is missing. Unpack the whole download again."))?;
@@ -40,6 +39,43 @@ fn run(cmd: &mut Command) -> Result<(), String> {
     Err(last.map_or_else(|| done.status.to_string(), |line| line.chars().take(300).collect()))
 }
 
+fn place(path: &Path, bytes: &[u8]) -> Result<&'static str, String> {
+    let why = |e: std::io::Error| format!("{}: {}. Check permissions and retry.", path.display(), e.kind());
+    fs::create_dir_all(path.parent().unwrap()).map_err(why)?;
+    match fs::File::create_new(path) {
+        Ok(mut file) => {
+            if let Err(e) = file.write_all(bytes) { drop(file); let _ = fs::remove_file(path); return Err(why(e)); }
+            Ok("installed")
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(path).map_err(why)?;
+            if !meta.is_file() || meta.len() != bytes.len() as u64 || fs::read(path).map_err(why)? != bytes {
+                return Err(format!("{} differs. Nothing replaced. Move it aside before retrying.", path.display()));
+            }
+            Ok("already installed")
+        }
+        Err(e) => Err(why(e)),
+    }
+}
+
+const DSH_ROW: &str = "- insert:\n    - id: petrunner\n      name: ./petrunner/petrunner.mjs\n";
+
+fn dsh(home: &Path) -> Result<String, String> {
+    let state = place(&home.join("petrunner/petrunner.mjs"), include_bytes!("../../plugins/dsh/petrunner.mjs"))?;
+    let path = home.join("cordis.patch.yml");
+    let why = |e: std::io::Error| format!("{}: {}. Check permissions and retry.", path.display(), e.kind());
+    let before = match fs::read_to_string(&path) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(), other => other.map_err(why)? };
+    let told = |state| Ok(format!("Plugin {state}. Restart DeepSeek Harness and send a prompt."));
+    if before.contains("./petrunner/petrunner.mjs") { return told(state); }
+    let mut lines = before.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')).peekable();
+    if lines.peek().is_some_and(|line| !line.starts_with("- ")) || lines.any(|line| line.starts_with("---") || line.starts_with("...")) {
+        return Err(format!("{} is left as it is. Add this row to its list yourself:\n{DSH_ROW}", path.display()));
+    }
+    let gap = if before.is_empty() || before.ends_with('\n') { "" } else { "\n" };
+    fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut file| file.write_all(format!("{gap}{DSH_ROW}").as_bytes())).map_err(why)?;
+    told("installed")
+}
+
 impl Job {
     pub fn start(self) -> Result<String, String> {
         match self {
@@ -56,9 +92,10 @@ impl Job {
                 run(&mut speech(&exe, self == Self::Voice4)?).map_err(|why| format!("{why} You can try again."))?;
                 Ok("The files are there. Voice and microphone stay off until you switch them on.".into())
             }
-            Self::Pi | Self::OpenCode => {
-                let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|p| p.is_absolute()).ok_or("No home folder found.")?;
-                self.plugin(&home)
+            Self::Pi | Self::OpenCode | Self::Dsh => {
+                let set = |name| env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+                let home = set(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("No home folder found.")?;
+                if self == Self::Dsh { dsh(&set("DSH_HOME").unwrap_or_else(|| home.join(".dsh"))) } else { self.plugin(&home) }
             }
         }
     }
@@ -69,23 +106,7 @@ impl Job {
             Self::Pi => (".pi/agent/extensions/petrunner/index.ts", include_bytes!("../../plugins/pi/index.ts")),
             _ => unreachable!(),
         };
-        let path = home.join(relative);
-        let why = |e: std::io::Error| format!("{}: {}. Check permissions and retry.", path.display(), e.kind());
-        fs::create_dir_all(path.parent().unwrap()).map_err(why)?;
-        let state = match fs::File::create_new(&path) {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(bytes) { drop(file); let _ = fs::remove_file(&path); return Err(why(e)); }
-                "installed"
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let meta = fs::symlink_metadata(&path).map_err(why)?;
-                if !meta.is_file() || meta.len() != bytes.len() as u64 || fs::read(&path).map_err(why)? != bytes {
-                    return Err(format!("{} differs. Nothing replaced. Move it aside before retrying.", path.display()));
-                }
-                "already installed"
-            }
-            Err(e) => return Err(why(e)),
-        };
+        let state = place(&home.join(relative), bytes)?;
         Ok(format!("Plugin {state}. Restart your agent and send a prompt."))
     }
 }
@@ -150,4 +171,30 @@ fn download_only_on_request_and_retry_after_failure() {
     run(&mut speech(&exe, false).unwrap().current_dir(&dir)).unwrap();
     assert_eq!(fs::read_to_string(dir.join("called")).unwrap().trim(), "--yes");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn deepseek_harness_gets_a_file_and_one_row_beside_what_is_yours() {
+    let home = env::temp_dir().join(format!("pr-dsh-{}", std::process::id()));
+    let (file, patch) = (home.join("petrunner/petrunner.mjs"), home.join("cordis.patch.yml"));
+    dsh(&home).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), include_bytes!("../../plugins/dsh/petrunner.mjs"));
+    assert_eq!(fs::read_to_string(&patch).unwrap(), DSH_ROW);
+    assert!(dsh(&home).unwrap().contains("already"));
+    assert_eq!(fs::read_to_string(&patch).unwrap(), DSH_ROW, "one row only");
+    let yours = "# mine\n- id: web\n  config:\n    port: 1";
+    fs::write(&patch, yours).unwrap();
+    dsh(&home).unwrap();
+    assert_eq!(fs::read_to_string(&patch).unwrap(), format!("{yours}\n{DSH_ROW}"));
+    for odd in ["[]\n", "- id: a\n...\n", "[{id: a}]", "id: a\n", "---\n- id: a\n"] {
+        fs::write(&patch, odd).unwrap();
+        assert!(dsh(&home).unwrap_err().contains("insert"), "says what to add: {odd}");
+        assert_eq!(fs::read_to_string(&patch).unwrap(), odd);
+    }
+    fs::remove_file(&patch).unwrap();
+    fs::write(&file, "mine").unwrap();
+    assert!(dsh(&home).is_err());
+    assert!(!patch.exists() && fs::read(&file).unwrap() == b"mine");
+    fs::remove_dir_all(home).unwrap();
 }

@@ -62,13 +62,11 @@ fn only_a_first_plain_start_opens_setup() {
         fs::create_dir_all(folder).unwrap();
     }
     fs::hard_link(env!("CARGO_BIN_EXE_petrunner"), program.join("petrunner")).unwrap();
-    // The stand-in window is the shell itself: told "setup", it runs the script of that name. No new program is written and then run.
     std::os::unix::fs::symlink("/bin/sh", program.join("petrunner-window")).unwrap();
     let start = |name: &str, words: &[&str]| {
         let home = base.join(name);
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("setup"), "echo setup >> opened\n").unwrap();
-        // No desktop is there, so she ends at once, after what she does on a start.
         Command::new(program.join("petrunner")).args(words).current_dir(&home)
             .env_clear().env("HOME", &home).env("XDG_RUNTIME_DIR", &home).env("XDG_CONFIG_HOME", home.join("config"))
             .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
@@ -163,10 +161,8 @@ fn a_link_starts_her_and_she_outlives_it() {
     assert!(kept.contains(r#""size":200"#), "{kept}");
     let (code, why) = run(&local, &["talk"]);
     assert!(code == Some(1) && why.contains("microphone is off"), "{code:?} {why}");
-    for words in [&["freebuff", "on"][..], &["mic", "freebuff"]] {
-        let (code, why) = run(&local, words);
-        assert!(code == Some(1) && why.contains("on Windows"), "{words:?}: {why}");
-    }
+    let (code, why) = run(&local, &["mic", "freebuff"]);
+    assert!(code == Some(1) && why.contains("on Windows"), "{why}");
     assert_eq!(run(&local, &["quit"]).0, Some(0));
     assert!(!local.join(r"petrunner\door\door").exists(), "she left no door behind");
     let out = program(&local, &["size", "300"]).stdout(Stdio::piped()).spawn().unwrap();

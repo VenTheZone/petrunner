@@ -3,7 +3,7 @@ import { accessSync, constants, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join } from "node:path"
 
-const VERSION = "0.3.0"
+const VERSION = "0.2.1"
 const WIN = process.platform === "win32"
 const MAC = process.platform === "darwin"
 const ENV = WIN

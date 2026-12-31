@@ -1,8 +1,8 @@
-#![cfg(target_os = "linux")]
 use petrunner::door::{Door, Event};
 use petrunner::words::{self, Now, Reply, Said};
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -10,17 +10,22 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 fn place(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("pr-fbh-{}-{name}", std::process::id()));
+    let folder = if cfg!(target_os = "macos") { "/tmp".into() } else { std::env::temp_dir() }.join(format!("pr-fbh-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     for sub in ["home", "rt", ""] { fs::create_dir_all(folder.join(sub)).unwrap(); }
     folder
 }
 
+fn alone<'a>(command: &'a mut Command, folder: &Path) -> &'a mut Command {
+    command.env_clear().env("HOME", folder.join("home")).env("USERPROFILE", folder.join("home"))
+        .env("XDG_RUNTIME_DIR", folder.join("rt")).env("LOCALAPPDATA", folder.join("rt")).env("APPDATA", folder.join("home/.config"))
+        .envs(["LD_LIBRARY_PATH", "SystemRoot", "PATH"].into_iter().filter_map(|name| Some((name, std::env::var_os(name)?))))
+}
+fn door(folder: &Path) -> PathBuf { folder.join(if cfg!(windows) { "rt/petrunner/door" } else { "rt/petrunner" }) }
+
 fn run(folder: &Path, words: &[&str], input: &[u8]) -> (Output, Duration) {
     let begin = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_petrunner")).args(words)
-        .env_clear().env("HOME", folder.join("home")).env("XDG_RUNTIME_DIR", folder.join("rt"))
-        .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
+    let mut child = alone(Command::new(env!("CARGO_BIN_EXE_petrunner")).args(words), folder)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(input);
     (child.wait_with_output().unwrap(), begin.elapsed())
@@ -37,6 +42,7 @@ fn quiet_and_quick(folder: &Path, input: &[u8]) -> Duration {
 
 const PRE: &[u8] = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"XSECRETX"},"cwd":"/home/XSECRETX/my-project"}"#;
 
+#[cfg(unix)]
 #[test]
 fn the_hook_never_holds_freebuff_up_and_starts_nobody() {
     let folder = place("alone");
@@ -63,8 +69,7 @@ fn the_hook_never_holds_freebuff_up_and_starts_nobody() {
 #[test]
 fn a_hook_that_is_never_given_its_input_still_ends() {
     let folder = place("open");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_petrunner")).args(["hook", "freebuff"]).env_clear()
-        .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
+    let mut child = alone(Command::new(env!("CARGO_BIN_EXE_petrunner")).args(["hook", "freebuff"]), &folder)
         .stdin(Stdio::piped()).spawn().unwrap();
     let held = child.stdin.take();
     let begin = Instant::now();
@@ -78,10 +83,8 @@ fn a_hook_that_is_never_given_its_input_still_ends() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-#[test]
-fn her_door_gets_the_hook_as_a_word_of_ours_with_no_secret() {
-    let folder = place("door");
-    let held = Door::open(&folder.join("rt/petrunner")).unwrap().unwrap();
+fn listening(folder: &Path) -> (Door, std::sync::mpsc::Receiver<Said>) {
+    let held = Door::open(&door(folder)).unwrap().unwrap();
     let (heard, hears) = channel();
     held.serve(move |event| {
         match event {
@@ -94,6 +97,13 @@ fn her_door_gets_the_hook_as_a_word_of_ours_with_no_secret() {
             Event::Left { .. } => true,
         }
     }).unwrap();
+    (held, hears)
+}
+
+#[test]
+fn her_door_gets_the_hook_as_a_word_of_ours_with_no_secret() {
+    let folder = place("door");
+    let (held, hears) = listening(&folder);
     quiet_and_quick(&folder, PRE);
     assert_eq!(hears.recv_timeout(Duration::from_secs(5)).unwrap(), Said::Hook { name: "my-project".into(), e: "run".into() });
     assert!(hears.try_recv().is_err());
@@ -101,6 +111,58 @@ fn her_door_gets_the_hook_as_a_word_of_ours_with_no_secret() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+#[test]
+fn a_hook_of_the_file_reaches_her_from_a_download_of_this_system() {
+    let folder = place("line");
+    let (held, hears) = listening(&folder);
+    let base = folder.join(if cfg!(windows) { "rt/petrunner" } else { "home/.local/share/petrunner" });
+    let inside = if cfg!(windows) { "petrunner.exe" } else if cfg!(target_os = "macos") { "Petrunner.app/Contents/MacOS/petrunner" } else { "petrunner" };
+    let put = |at: &str| {
+        let program = base.join(at).join(inside);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_petrunner"), &program).unwrap();
+        program
+    };
+    let (out, _) = run(&folder, &["freebuff", "add-hooks"], b"");
+    assert!(!out.status.success(), "no program is there yet");
+    put("0.2.1");
+    #[cfg(not(target_os = "linux"))]
+    {
+        let old = base.join("0.9.0").join(inside);
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "not a program").unwrap();
+        fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(86400)).unwrap();
+    }
+    let (out, _) = run(&folder, &["freebuff", "add-hooks"], b"");
+    assert!(out.status.success(), "{out:?}");
+    let written: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("home/.agents/hooks.json")).unwrap()).unwrap();
+    fs::write(folder.join("input.json"), PRE).unwrap();
+    let bash = if cfg!(windows) { r"C:\Program Files\Git\bin\bash.exe" } else if cfg!(target_os = "macos") { "/bin/bash" } else { "bash" };
+    let line = |event: &str| {
+        let line = written["hooks"][event][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(line.bytes().all(|b| (b' '..=b'~').contains(&b)) && !line.contains("         ") && line.len() < 4000, "Freebuff can show it: {line}");
+        let out = alone(Command::new(bash).args(["--noprofile", "--norc", "-c", line]), &folder).stdin(fs::File::open(folder.join("input.json")).unwrap()).output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+        hears.recv_timeout(Duration::from_secs(5)).unwrap()
+    };
+    assert_eq!(line("PreToolUse"), Said::Hook { name: "my-project".into(), e: "run".into() });
+    let own = put("local");
+    fs::remove_dir_all(base.join("0.2.1")).unwrap();
+    assert_eq!(line("PostToolUse"), Said::Hook { name: "my-project".into(), e: "run".into() }, "your own build is found as well");
+    fs::rename(&own, own.with_extension("away")).unwrap();
+    let left = written["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap();
+    let out = alone(Command::new(bash).args(["--noprofile", "--norc", "-c", left]), &folder).stdin(Stdio::null()).output().unwrap();
+    assert!(out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(), "with the program gone: {out:?}");
+    let (out, _) = run(&folder, &["freebuff", "status"], b"");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Desktop hooks: added"), "{out:?}");
+    assert!(run(&folder, &["freebuff", "remove-hooks"], b"").0.status.success());
+    let left: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("home/.agents/hooks.json")).unwrap()).unwrap();
+    assert_eq!(left, serde_json::json!({ "hooks": {} }));
+    drop(held);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn the_commands() {
     let folder = place("commands");

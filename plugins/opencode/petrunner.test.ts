@@ -9,7 +9,7 @@ import plugin from "./petrunner.ts"
 const WIN = process.platform === "win32"
 const PROGRAM = WIN ? "petrunner.exe" : "petrunner"
 const PROGRAM_DIR = WIN ? "petrunner" : ".local/share/petrunner"
-const inside = (at: string) => process.platform === "darwin" && at === "0.3.0" ? "Petrunner.app/Contents/MacOS" : ""
+const inside = (at: string) => process.platform === "darwin" && at === "0.2.1" ? "Petrunner.app/Contents/MacOS" : ""
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("node:fs"), at = (f) => require("node:path").join(process.platform === "win32" ? require("node:path").dirname(process.execPath) : __dirname, f)
 const read = (f) => { try { return fs.readFileSync(at(f), "utf8") } catch { return "" } }
@@ -48,7 +48,7 @@ const info: any = {
   ses_w: { location: { directory: "/home/u/other" }, parentID: "ses_a" },
 }
 
-function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.3.0" } = {}) {
+function world(t: any, { want = { state: true, text: true } as any, mode = "", installed = true, at = "0.2.1" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "petrunner-oc-"))
   const bin = join(home, PROGRAM_DIR, at, inside(at))
   mkdirSync(bin, { recursive: true })
@@ -392,7 +392,7 @@ test("a new link is told of every session, and knows nothing of what the old one
 test("the child is kept at arm's length", async (t) => {
   const broken = world(t, { installed: false })
   broken.set(PROGRAM, "#!/nonexistent\n")
-  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.3.0", inside("0.3.0"), PROGRAM), 0o755)
+  chmodSync(join(process.env.HOME!, PROGRAM_DIR, "0.2.1", inside("0.2.1"), PROGRAM), 0o755)
   const a = broken.load()
   a.push(ev("session.created", "ses_a"))
   await sleep(300)
@@ -414,7 +414,7 @@ test("the child is kept at arm's length", async (t) => {
 
 test("a program built here is used before the downloaded one", async (t) => {
   const w = world(t, { at: "local" })
-  const download = join(process.env.HOME!, PROGRAM_DIR, "0.3.0")
+  const download = join(process.env.HOME!, PROGRAM_DIR, "0.2.1")
   mkdirSync(download, { recursive: true })
   writeFileSync(join(download, PROGRAM), "#!/bin/sh\n", { mode: 0o755 })
   process.env.XDG_DATA_HOME = "relative"

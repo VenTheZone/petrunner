@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 
-$version = '0.3.0'
+$version = '0.2.1'
 $url = "https://github.com/VenTheZone/petrunner/releases/download/v$version/petrunner-$version-x86_64-windows.zip"
 $sha256 = '476e780d704d2f75b18d5e70c92a7a01e0fd20c72f1f697f5d3f1c7ca870d6be'
 $size = 'about 37 MB'

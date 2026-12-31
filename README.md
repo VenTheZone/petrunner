@@ -25,16 +25,17 @@ She's fan-made, not affiliated with DeepSeek.
 | [Claude Code](plugins/claude/README.md) | plugin, in the terminal only |
 | [OpenCode 2](plugins/opencode/README.md) | plugin |
 | [Pi](plugins/pi/README.md) | extension |
-| [Freebuff](plugins/freebuff/README.md) | from outside, and she sees less; Linux only |
+| [DeepSeek Harness](plugins/dsh/README.md) | plugin, in web and editor sessions |
+| [Freebuff](plugins/freebuff/README.md) | from outside, and she sees less |
 
 ## Download
 
 Linux:
-[petrunner-0.3.0-x86_64-linux.tar.gz](https://github.com/VenTheZone/petrunner/releases/download/v0.3.0/petrunner-0.3.0-x86_64-linux.tar.gz)
+[petrunner-0.2.1-x86_64-linux.tar.gz](https://github.com/VenTheZone/petrunner/releases/download/v0.2.1/petrunner-0.2.1-x86_64-linux.tar.gz)
 holds `petrunner`, `petrunner-window`, `nr-voice`, `get-voices.sh` and the
 licences, and needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04 or later). It
 holds no voice: `./get-voices.sh` loads them, see [Her voice](#her-voice).
-Unpack it into `~/.local/share/petrunner/0.3.0`, where the plugins look for her,
+Unpack it into `~/.local/share/petrunner/0.2.1`, where the plugins look for her,
 and start `./petrunner`. These come from your system:
 
 | For | Debian, Ubuntu | Fedora | Arch |
@@ -54,24 +55,24 @@ is unfree:
     NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#steam-run -c steam-run ./petrunner
 
 Windows 11, as a beta:
-`petrunner-0.3.0-x86_64-windows.zip` from the
+`petrunner-0.2.1-x86_64-windows.zip` from the
 [release page](https://github.com/VenTheZone/petrunner/releases) holds
 `petrunner.exe`, `petrunner-window.exe`, `nr-voice.exe`, `get-voices.cmd` and the
-licences. Extract it into `%LOCALAPPDATA%\petrunner\0.3.0` and double-click
+licences. Extract it into `%LOCALAPPDATA%\petrunner\0.2.1` and double-click
 `petrunner.exe`. It is not signed; [the guide](docs/how-to.md#on-windows-by-hand)
 says what Windows asks then.
 
 A Mac with an Apple chip and macOS 14.2 or newer, as a beta:
-`petrunner-0.3.0-aarch64-macos.zip` from the
+`petrunner-0.2.1-aarch64-macos.zip` from the
 [release page](https://github.com/VenTheZone/petrunner/releases) holds
 `Petrunner.app`, with the three programs inside, `get-voices.sh` and the
-licences. Unpack it into `~/.local/share/petrunner/0.3.0`. It is signed for its
+licences. Unpack it into `~/.local/share/petrunner/0.2.1`. It is signed for its
 own build only and not notarized;
 [the guide](docs/how-to.md#on-a-mac-by-hand) says what macOS asks then.
 
 ## On a Mac
 
-Voice 4, Freebuff, `petrunner mic freebuff` and Intel Macs are not there so far.
+Voice 4, `petrunner mic freebuff` and Intel Macs are not there so far.
 Her settings and the voices lie where Linux has them, `~/.config/petrunner` and
 `~/.local/share/netrunner`. Her door is in `~/.petrunner`. She is on every Space,
 but not over a program that fills the screen, and her microphone stays closed
@@ -86,7 +87,7 @@ and a person using her have not been tried.
 
 ## On Windows
 
-Voice 4, Freebuff and `petrunner mic freebuff` are Linux only so far. The voices
+Voice 4 and `petrunner mic freebuff` are Linux only so far. The voices
 and Parakeet lie in `%LOCALAPPDATA%\netrunner\speech`, her settings in
 `%APPDATA%\petrunner`. A terminal does not wait for `petrunner.exe`. What follows
 is written for Linux where it names Wayland, Unix sockets or paths.

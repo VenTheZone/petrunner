@@ -71,7 +71,6 @@ fn she(asked: Asked) -> Result<(), String> {
     if asked.copy { said.push(Said::Copy); }
     if asked.quit { said.push(Said::Quit); }
     if said.is_empty() { said.push(Said::Set(Change { hidden: Some(false), ..Change::default() })); }
-    // Only a start with no words is a person opening her: not a link, not a command.
     let plain = asked == Asked::default();
     let offer = || if plain && let Some(config) = config_folder() && let Err(why) = setup::offer(&config, || window::open_settings(&["setup"])) { eprintln!("petrunner: setup is not opened: {why}"); };
     let folder = door::folder();

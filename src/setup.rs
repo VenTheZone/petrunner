@@ -4,12 +4,10 @@ use std::path::{Path, PathBuf};
 pub const MODELS: [&str; 2] = ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"];
 pub const SCRIPT: &str = if cfg!(windows) { "get-voices.cmd" } else { "get-voices.sh" };
 const TOOLS: &[&str] = if cfg!(windows) { &["curl.exe", "tar.exe"] } else if cfg!(target_os = "macos") { &["curl", "tar", "gzip", "bzip2", "shasum"] } else { &["curl", "tar", "gzip", "bzip2", "sha256sum"] };
-/// Its own file, so that setup never rewrites her settings.
 const MARK: &str = "setup";
 
 pub struct Check { pub name: &'static str, pub ok: bool, pub help: String }
 
-/// Where her voice's files are kept, shared with Netrunner.
 pub fn data() -> PathBuf {
     let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     #[cfg(unix)]
@@ -19,13 +17,11 @@ pub fn data() -> PathBuf {
     data.unwrap_or_default().join("netrunner")
 }
 
-/// Where get-voices looks for its tools.
 pub fn search() -> Vec<PathBuf> {
     if cfg!(windows) { return std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32")).into_iter().collect(); }
     std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default()
 }
 
-/// A file of the download. On the Mac it lies in the app: macOS may start a copy from a folder where nothing is beside it.
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
     let folder = exe.parent()?;
     let around = folder.ends_with("Contents/MacOS").then(|| folder.with_file_name("Resources"));
@@ -45,10 +41,7 @@ pub fn checks(exe: &Path, speech: &Path, search: &[PathBuf]) -> Vec<Check> {
     ]
 }
 
-/// Opens setup on the first plain start of someone new. It is marked first, so
-/// that it cannot come back on every start; a window that would not open gives the mark back.
 pub fn offer(config: &Path, open: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    // Anything of hers already kept there means that she is not new here.
     if std::fs::read_dir(config).is_ok_and(|mut kept| kept.next().is_some()) { return Ok(()); }
     let mark = config.join(MARK);
     match std::fs::create_dir_all(config).and_then(|()| std::fs::File::create_new(&mark)) {
@@ -64,7 +57,6 @@ pub fn keep(config: &Path, finished: bool) -> io::Result<()> {
     std::fs::write(config.join(MARK), if finished { "done" } else { "skipped" })
 }
 
-/// Whether setup was finished or skipped, and which.
 pub fn kept(config: &Path) -> Option<bool> {
     match std::fs::read_to_string(config.join(MARK)).ok()?.as_str() { "done" => Some(true), "skipped" => Some(false), _ => None }
 }

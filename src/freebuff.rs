@@ -2,14 +2,38 @@ use crate::door::{self, Event};
 use crate::words::{self, Reply, Said};
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json, value::RawValue};
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(unix)]
+mod own {
+    use std::fs::{File, Metadata, OpenOptions, Permissions};
+    use std::os::unix::{ffi::OsStringExt, fs::{MetadataExt, OpenOptionsExt, PermissionsExt}};
+    pub fn me() -> u32 { crate::door::me() }
+    pub fn by(m: &Metadata, user: u32) -> bool { m.uid() == user }
+    pub fn same(a: &Metadata, b: &Metadata) -> bool { (a.dev(), a.ino()) == (b.dev(), b.ino()) }
+    pub fn stamp(m: &Metadata) -> (u64, i64, i64, u64) { (m.ino(), m.mtime(), m.mtime_nsec(), m.len()) }
+    pub fn mode(m: &Metadata) -> u32 { m.mode() & 0o777 }
+    pub fn private(options: &mut OpenOptions, mode: u32) -> &mut OpenOptions { options.mode(mode) }
+    pub fn set(file: &File, mode: u32) -> std::io::Result<()> { file.set_permissions(Permissions::from_mode(mode)) }
+    pub fn path(bytes: Vec<u8>) -> std::path::PathBuf { std::ffi::OsString::from_vec(bytes).into() }
+}
+#[cfg(windows)]
+mod own {
+    use std::fs::{File, Metadata, OpenOptions};
+    use std::os::windows::fs::MetadataExt;
+    pub fn me() -> u32 { 0 }
+    pub fn by(_: &Metadata, user: u32) -> bool { user == me() }
+    pub fn same(a: &Metadata, b: &Metadata) -> bool { a.creation_time() == b.creation_time() }
+    pub fn stamp(m: &Metadata) -> (u64, i64, i64, u64) { (m.creation_time(), m.last_write_time() as i64, 0, m.len()) }
+    pub fn mode(_: &Metadata) -> u32 { 0 }
+    pub fn private(options: &mut OpenOptions, _: u32) -> &mut OpenOptions { options }
+    pub fn set(_: &File, _: u32) -> std::io::Result<()> { Ok(()) }
+    pub fn path(bytes: Vec<u8>) -> std::path::PathBuf { String::from_utf8(bytes).unwrap_or_default().into() }
+}
 
 pub const LINK: u64 = u64::MAX;
 const NAME: &str = "freebuff";
@@ -22,7 +46,12 @@ const CHAT_BYTES: u64 = 16 << 20;
 const HOOKS_BYTES: u64 = 1 << 20;
 const ENTRIES: usize = 20_000;
 const ANSWER: usize = 8000;
+#[cfg(target_os = "linux")]
 const REST: &str = r#"; p="$b/local/petrunner"; [ -x "$p" ] || p=$(printf '%s\n' "$b"/[0-9]*/petrunner | sort -V | tail -n 1); "$p" hook freebuff >/dev/null 2>&1 || true"#;
+#[cfg(target_os = "macos")]
+const REST: &str = r#"; p="$b/local/petrunner"; [ -x "$p" ] || p=$(ls -t "$b"/[0-9]*/Petrunner.app/Contents/MacOS/petrunner 2>/dev/null | head -n 1); "$p" hook freebuff >/dev/null 2>&1 || true"#;
+#[cfg(windows)]
+const REST: &str = r#"b="${LOCALAPPDATA//\\//}/petrunner"; p="$b/local/petrunner.exe"; [ -x "$p" ] || p=$(ls -t "$b"/[0-9]*/petrunner.exe 2>/dev/null | head -n 1); "$p" hook freebuff >/dev/null 2>&1 || true"#;
 const DESK: usize = 0;
 const TERM: usize = 1;
 const ID: [&str; 2] = ["freebuff-desktop", "freebuff"];
@@ -146,17 +175,17 @@ impl<E: FnMut(Event) -> bool> Follow<E> {
     }
 
     fn read_chat(&mut self, now: Instant) {
-        let root = self.marker.as_ref().and_then(|m| fs::read(m).ok()).map(|b| PathBuf::from(OsString::from_vec(b)));
+        let root = self.marker.as_ref().and_then(|m| fs::read(m).ok()).map(own::path);
         if root != self.chat.root {
             let open = std::mem::replace(&mut self.chat, Chat { root, fresh: millis(), ..Chat::default() }).running;
             if open.is_some() && let Some(name) = self.sessions[TERM].as_ref().map(|s| s.name.clone()) { self.show(TERM, name, "idle", false, None, now); }
         }
         let Some(root) = &self.chat.root else { return };
-        if self.chat.scanned.is_none_or(|at| now.duration_since(at) >= RESCAN) { (self.chat.file, self.chat.scanned) = (newest(root, door::me()), Some(now)); }
+        if self.chat.scanned.is_none_or(|at| now.duration_since(at) >= RESCAN) { (self.chat.file, self.chat.scanned) = (newest(root, own::me()), Some(now)); }
         let first = !std::mem::replace(&mut self.chat.looked, true);
         let Some(file) = self.chat.file.clone() else { return };
         let Ok(m) = fs::symlink_metadata(&file) else { self.chat.scanned = None; return };
-        let seen = Some((m.ino(), m.mtime(), m.mtime_nsec(), m.len()));
+        let seen = Some(own::stamp(&m));
         if seen == self.chat.seen || m.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age >= QUIET) { return; }
         self.chat.seen = seen;
         if first && self.link.is_none() { return; }
@@ -164,7 +193,7 @@ impl<E: FnMut(Event) -> bool> Follow<E> {
         self.join();
         if !self.state { return; }
         let name: String = file.ancestors().nth(3).and_then(Path::file_name).unwrap_or_default().to_string_lossy().chars().take(64).collect();
-        let turn = match read(&file, door::me()).and_then(|all| turn(&all, self.text)) {
+        let turn = match read(&file, own::me()).and_then(|all| turn(&all, self.text)) {
             Ok(Some(turn)) => turn,
             Err(Trouble::Unknown | Trouble::Big) => {
                 if self.chat.running.take().is_some() { self.show(TERM, name, "idle", false, None, now); }
@@ -187,19 +216,19 @@ impl<E: FnMut(Event) -> bool> Follow<E> {
     }
 }
 
-fn real_folder(path: &Path, user: u32) -> bool { fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == user) }
+fn real_folder(path: &Path, user: u32) -> bool { fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && own::by(&m, user)) }
 
 fn folders(path: &Path, user: u32) -> impl Iterator<Item = PathBuf> + use<> {
     real_folder(path, user).then(|| fs::read_dir(path).ok()).flatten().into_iter().flatten().filter_map(|f| f.ok().filter(|f| f.file_type().is_ok_and(|t| t.is_dir())).map(|f| f.path()))
 }
 
 fn newest(root: &Path, user: u32) -> Option<PathBuf> {
-    if !fs::metadata(root).is_ok_and(|m| m.uid() == user) { return None; }
+    if !fs::metadata(root).is_ok_and(|m| own::by(&m, user)) { return None; }
     folders(&root.join("projects"), user).flat_map(|project| folders(&project.join("chats"), user)).take(ENTRIES)
         .filter_map(|chat| {
             let file = chat.join("chat-messages.json");
-            let m = fs::symlink_metadata(&file).ok().filter(|m| m.is_file() && m.uid() == user)?;
-            Some(((m.mtime(), m.mtime_nsec()), file))
+            let m = fs::symlink_metadata(&file).ok().filter(|m| m.is_file() && own::by(m, user))?;
+            Some((m.modified().ok()?, file))
         }).max().map(|found| found.1)
 }
 
@@ -212,7 +241,7 @@ fn read(file: &Path, user: u32) -> Result<Vec<u8>, Trouble> {
     let plain = fs::symlink_metadata(file).ok().filter(|m| m.is_file()).ok_or(Trouble::Half)?;
     let open = File::open(file).map_err(|_| Trouble::Half)?;
     let held = open.metadata().map_err(|_| Trouble::Half)?;
-    if (held.dev(), held.ino()) != (plain.dev(), plain.ino()) || held.uid() != user { return Err(Trouble::Half); }
+    if !own::same(&held, &plain) || !own::by(&held, user) { return Err(Trouble::Half); }
     if held.len() > CHAT_BYTES { return Err(Trouble::Big); }
     let mut all = vec![];
     open.take(CHAT_BYTES).read_to_end(&mut all).map_err(|_| Trouble::Half)?;
@@ -276,7 +305,8 @@ fn turn(all: &[u8], text: bool) -> Result<Option<Turn>, Trouble> {
     Ok(None)
 }
 
-fn home() -> Result<PathBuf, String> { std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).ok_or("HOME is not set".into()) }
+fn set(name: &str) -> Option<PathBuf> { std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()) }
+fn home() -> Result<PathBuf, String> { let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" }; set(name).ok_or(format!("{name} is not set")) }
 fn config() -> Result<PathBuf, String> { crate::config_folder().ok_or("HOME is not set".into()) }
 fn hooks_file() -> Result<PathBuf, String> { Ok(home()?.join(".agents/hooks.json")) }
 fn wrong(what: &str) -> impl Fn(std::io::Error) -> String + '_ { move |e| format!("{what}: {}", e.kind()) }
@@ -306,33 +336,35 @@ pub fn command(word: &str) -> Result<String, String> {
     }
 }
 
+fn plain(path: &Path) -> String { path.display().to_string().trim_start_matches(r"\\?\").into() }
+
 fn on() -> Result<String, String> {
     let root = match std::env::var_os("FREEBUFF_CONFIG_DIR").filter(|v| !v.is_empty()) {
         Some(set) => Some(PathBuf::from(set)).filter(|p| p.is_absolute()).ok_or("FREEBUFF_CONFIG_DIR has to be a path from the root")?,
         None => home()?.join(".config/manicode"),
     };
     let root = fs::canonicalize(&root).map_err(|e| format!("{}: {}. Start Freebuff once, then try again.", root.display(), e.kind()))?;
-    if !fs::metadata(&root).is_ok_and(|m| m.is_dir() && m.uid() == door::me()) { return Err(format!("{} is not a folder of yours", root.display())); }
+    if !fs::metadata(&root).is_ok_and(|m| m.is_dir() && own::by(&m, own::me())) { return Err(format!("{} is not a folder of yours", root.display())); }
     let folder = config()?;
     let (marker, new) = (marker(&folder), folder.join("freebuff-chat.new"));
-    let write = || File::options().write(true).create(true).truncate(true).mode(0o600).open(&new)?.write_all(root.as_os_str().as_bytes());
+    let write = || own::private(File::options().write(true).create(true).truncate(true), 0o600).open(&new)?.write_all(root.as_os_str().as_encoded_bytes());
     fs::create_dir_all(&folder).and_then(|()| write()).and_then(|()| fs::rename(&new, &marker)).map_err(wrong("not turned on"))?;
-    Ok(format!("While she runs, she now reads your newest Freebuff chat under {}.\nThat file holds the whole chat. Turn it off with: petrunner freebuff off", root.display()))
+    Ok(format!("While she runs, she now reads your newest Freebuff chat under {}.\nThat file holds the whole chat. Turn it off with: petrunner freebuff off", plain(&root)))
 }
 
 fn status() -> Result<String, String> {
     let chat = match fs::read(marker(&config()?)) {
         Err(_) => "off".to_string(),
         Ok(root) => {
-            let root = PathBuf::from(OsString::from_vec(root));
-            let found = match newest(&root, door::me()).map(|file| read(&file, door::me()).and_then(|all| turn(&all, false))) {
+            let root = own::path(root);
+            let found = match newest(&root, own::me()).map(|file| read(&file, own::me()).and_then(|all| turn(&all, false))) {
                 None => "no chat there yet",
                 Some(Ok(_)) => "the newest chat is understood",
                 Some(Err(Trouble::Half)) => "the newest chat cannot be read just now",
                 Some(Err(Trouble::Big)) => "the newest chat is larger than 16 MiB: she shows nothing for it",
                 Some(Err(Trouble::Unknown)) => "the newest chat has a format she does not know: she shows nothing for it",
             };
-            format!("on, {} ({found})", root.display())
+            format!("on, {} ({found})", plain(&root))
         }
     };
     let added = match fs::read(hooks_file()?) {
@@ -349,19 +381,22 @@ fn status() -> Result<String, String> {
 }
 
 fn installed() -> Result<PathBuf, String> {
-    let base = match std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) { Some(data) => data, None => home()?.join(".local/share") }.join("petrunner");
-    let local = base.join("local/petrunner");
-    let version = fs::read_dir(&base).into_iter().flatten().flatten().any(|f| f.file_name().as_bytes().first().is_some_and(u8::is_ascii_digit) && f.path().join("petrunner").is_file());
+    let base = if cfg!(windows) { set("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")? } else if let Some(data) = set("XDG_DATA_HOME") { data } else { home()?.join(".local/share") }.join("petrunner");
+    let name = format!("petrunner{}", std::env::consts::EXE_SUFFIX);
+    let inside = if cfg!(target_os = "macos") { format!("Petrunner.app/Contents/MacOS/{name}") } else { name.clone() };
+    let local = base.join("local").join(name);
+    let version = fs::read_dir(&base).into_iter().flatten().flatten().any(|f| f.file_name().as_encoded_bytes().first().is_some_and(u8::is_ascii_digit) && f.path().join(&inside).is_file());
     if local.is_file() || version { Ok(base) } else { Err(format!("There is no program at {} yet. Put or link petrunner there first.", local.display())) }
 }
 
 fn hook_command(base: &Path) -> Result<String, String> {
+    if cfg!(windows) { return Ok(REST.into()); }
     base.to_str().filter(|p| p.bytes().all(|b| (b' '..=b'~').contains(&b) && b != b'\'') && !p.contains("         "))
         .map(|b| format!("b='{b}'{REST}"))
         .ok_or("Freebuff cannot run a hook from this path: your data folder needs a plain name".into())
 }
 
-fn ours(entry: &Value) -> bool { entry["command"].as_str().and_then(|c| c.strip_prefix("b='")?.split_once('\'')).is_some_and(|(_, rest)| rest == REST) }
+fn ours(entry: &Value) -> bool { if cfg!(windows) { return entry["command"] == REST; } entry["command"].as_str().and_then(|c| c.strip_prefix("b='")?.split_once('\'')).is_some_and(|(_, rest)| rest == REST) }
 
 fn hooks(path: &Path, add: Option<&str>) -> Result<bool, String> {
     let refuse = |why: &str| format!("{} {why}. It is left as it is.", path.display());
@@ -370,7 +405,7 @@ fn hooks(path: &Path, add: Option<&str>) -> Result<bool, String> {
         Err(e) => return Err(wrong("hooks.json")(e)),
         Ok(m) if m.is_symlink() => return Err(refuse("is a link: change the file it points to by hand")),
         Ok(m) if !m.is_file() || m.len() > HOOKS_BYTES => return Err(refuse("is not a file of at most 1 MiB")),
-        Ok(m) => (Some(fs::read(path).map_err(wrong("hooks.json"))?), m.mode() & 0o777),
+        Ok(m) => (Some(fs::read(path).map_err(wrong("hooks.json"))?), own::mode(&m)),
     };
     let mut doc: Value = match &before { Some(all) => serde_json::from_slice(all).map_err(|_| refuse("is not valid JSON"))?, None => json!({}) };
     let old = doc.clone();
@@ -413,8 +448,8 @@ fn replace(path: &Path, before: Option<&[u8]>, doc: &Value, mode: u32) -> Result
     if body.len() as u64 > HOOKS_BYTES { return Err("hooks.json would pass 1 MiB. It is left as it is.".into()); }
     let folder = path.parent().ok_or("hooks.json has no folder")?;
     fs::create_dir_all(folder).map_err(wrong("the folder of hooks.json"))?;
-    let write = |to: &Path, all: &[u8]| File::options().write(true).create_new(true).mode(mode).open(to)
-        .and_then(|mut f| { f.set_permissions(fs::Permissions::from_mode(mode))?; f.write_all(all)?; f.sync_all() });
+    let write = |to: &Path, all: &[u8]| own::private(File::options().write(true).create_new(true), mode).open(to)
+        .and_then(|mut f| { own::set(&f, mode)?; f.write_all(all)?; f.sync_all() });
     if let Some(all) = before { write(&folder.join(format!("hooks.json.petrunner-{}.bak", millis())), all).map_err(wrong("no backup, so nothing is changed"))?; }
     let new = folder.join(format!("hooks.json.petrunner-{}.tmp", std::process::id()));
     let done = write(&new, &body).map_err(wrong("hooks.json")).and_then(|()| {
@@ -552,7 +587,7 @@ mod tests {
     struct Desk<E> { folder: PathBuf, root: PathBuf, marker: PathBuf, f: Follow<E>, heard: Heard, wants: Wants, now: Instant }
 
     impl<E: FnMut(Event) -> bool> Desk<E> {
-        fn on(&self) { fs::write(&self.marker, self.root.as_os_str().as_bytes()).unwrap(); }
+        fn on(&self) { fs::write(&self.marker, self.root.as_os_str().as_encoded_bytes()).unwrap(); }
         fn tick(&mut self, after: Duration) -> Vec<String> {
             self.now += after;
             self.f.tick(self.now);
@@ -607,7 +642,7 @@ mod tests {
         let (root, marker) = (folder.join("manicode"), folder.join("on"));
         fs::create_dir_all(&root).unwrap();
         chat(&root, "proj", "c1", &talk(1, SAYS, DONE));
-        fs::write(&marker, root.as_os_str().as_bytes()).unwrap();
+        fs::write(&marker, root.as_os_str().as_encoded_bytes()).unwrap();
         let (mut f, heard, _wants) = follow(Some(marker), true, true);
         let mut now = Instant::now();
         f.tick(now);
@@ -725,7 +760,7 @@ mod tests {
         let mut d = desk("odd", true, true);
         let file = chat(&d.root, "proj", "c1", &talk(millis() + 1000, RUNS, ""));
         assert_eq!(d.tick(RESCAN), ["open proj", "typed", "run"]);
-        let (me, other) = (door::me(), door::me() + 1);
+        let (me, other) = (own::me(), own::me() + 1);
         assert_eq!((newest(&d.root, me), newest(&d.root, other)), (Some(file.clone()), None), "of another user");
         assert!(read(&file, me).is_ok() && read(&file, other).is_err());
         fs::write(&file, "[{\"id\"").unwrap();
@@ -737,16 +772,19 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert_eq!(d.tick(TICK), [""; 0], "vanished");
 
-        let outside = d.folder.join("outside");
-        let secret = chat(&outside, "p", "c", "[]");
-        std::os::unix::fs::symlink(&secret, &file).unwrap();
-        assert_eq!(newest(&d.root, me), None, "a linked file");
-        assert!(read(&file, me).is_err());
-        std::os::unix::fs::symlink(outside.join("projects/p"), d.root.join("projects/q")).unwrap();
-        assert_eq!(newest(&d.root, me), None, "a linked project");
-        fs::create_dir_all(d.root.join("projects/r")).unwrap();
-        std::os::unix::fs::symlink(outside.join("projects/p/chats"), d.root.join("projects/r/chats")).unwrap();
-        assert_eq!(newest(&d.root, me), None, "a linked chats folder");
+        #[cfg(unix)]
+        {
+            let outside = d.folder.join("outside");
+            let secret = chat(&outside, "p", "c", "[]");
+            std::os::unix::fs::symlink(&secret, &file).unwrap();
+            assert_eq!(newest(&d.root, me), None, "a linked file");
+            assert!(read(&file, me).is_err());
+            std::os::unix::fs::symlink(outside.join("projects/p"), d.root.join("projects/q")).unwrap();
+            assert_eq!(newest(&d.root, me), None, "a linked project");
+            fs::create_dir_all(d.root.join("projects/r")).unwrap();
+            std::os::unix::fs::symlink(outside.join("projects/p/chats"), d.root.join("projects/r/chats")).unwrap();
+            assert_eq!(newest(&d.root, me), None, "a linked chats folder");
+        }
         fs::remove_dir_all(d.folder).unwrap();
     }
 
@@ -758,7 +796,9 @@ mod tests {
         let folder = place("hooks");
         let path = folder.join(".agents/hooks.json");
         let line = hook_command(Path::new("/opt/my tools/petrunner")).unwrap();
+        #[cfg(target_os = "linux")]
         assert_eq!(line, r#"b='/opt/my tools/petrunner'; p="$b/local/petrunner"; [ -x "$p" ] || p=$(printf '%s\n' "$b"/[0-9]*/petrunner | sort -V | tail -n 1); "$p" hook freebuff >/dev/null 2>&1 || true"#);
+        #[cfg(unix)]
         for bad in ["/it's/petrunner", "/ü/petrunner", "/a\nb", "/nine         spaces"] { assert!(hook_command(Path::new(bad)).is_err(), "{bad:?}"); }
         assert!(hook_command(Path::new("/eight        spaces")).is_ok());
         assert_eq!(hooks(&path, None), Ok(false));
@@ -770,7 +810,7 @@ mod tests {
 
         let mine = "{\n\t\"zeta\": 1,\n\t\"hooks\": {\n\t\t\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"a\"}]}],\n\t\t\"PreToolUse\": [{\"matcher\": \"Bash\", \"more\": null, \"hooks\": [{\"type\": \"command\", \"command\": \"b\"}]}, {\"hooks\": []}]\n\t},\n\t\"alpha\": [2.5, \"é\"]\n}\n";
         fs::write(&path, mine).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        own::set(&File::open(&path).unwrap(), 0o640).unwrap();
         let mine_value = file(&path);
         assert_eq!(hooks(&path, Some(&line)), Ok(true));
         let both = file(&path);
@@ -779,10 +819,11 @@ mod tests {
         assert_eq!((&both["hooks"]["Stop"], &both["zeta"], &both["alpha"]), (&mine_value["hooks"]["Stop"], &mine_value["zeta"], &mine_value["alpha"]));
         let written = fs::read_to_string(&path).unwrap();
         assert!(written.find("zeta") < written.find("Stop") && written.find("Stop") < written.find("alpha") && written.contains("\n\t\"hooks\""), "order and indent: {written}");
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o640);
+        assert_eq!(own::mode(&fs::metadata(&path).unwrap()), if cfg!(unix) { 0o640 } else { 0 });
         let kept = fs::read_dir(path.parent().unwrap()).unwrap().map(|f| f.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "bak")).unwrap();
         assert_eq!(fs::read_to_string(kept).unwrap(), mine, "the backup");
         assert_eq!(hooks(&path, Some(&line)), Ok(false), "twice changes nothing");
+        #[cfg(unix)]
         assert_eq!(hooks(&path, Some(&line.replace("my tools", "new"))), Ok(true), "a moved program");
         assert_eq!(file(&path)["hooks"]["PreToolUse"].as_array().unwrap().len(), 3);
         assert_eq!(hooks(&path, None), Ok(true));
@@ -811,11 +852,14 @@ mod tests {
             assert!(hooks(&path, Some(&line)).is_err() && hooks(&path, None).is_err() || broken == "[]" && hooks(&path, Some(&line)).is_err(), "{broken}");
             assert_eq!(fs::read_to_string(&path).unwrap(), broken);
         }
-        fs::remove_file(&path).unwrap();
-        fs::write(folder.join("dotfile"), "{}").unwrap();
-        std::os::unix::fs::symlink(folder.join("dotfile"), &path).unwrap();
-        assert!(hooks(&path, Some(&line)).is_err(), "a link");
-        assert_eq!(fs::read_to_string(folder.join("dotfile")).unwrap(), "{}");
+        #[cfg(unix)]
+        {
+            fs::remove_file(&path).unwrap();
+            fs::write(folder.join("dotfile"), "{}").unwrap();
+            std::os::unix::fs::symlink(folder.join("dotfile"), &path).unwrap();
+            assert!(hooks(&path, Some(&line)).is_err(), "a link");
+            assert_eq!(fs::read_to_string(folder.join("dotfile")).unwrap(), "{}");
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 }
